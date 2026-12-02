@@ -6,10 +6,17 @@
   "mixins": [],
   "client": [
     "CreateWorldScreenMixin",
-    "CreateWorldScreenInvoker",
     "CreateWorldScreenMoreTabMixin",
-    "GridLayoutTabAccessor",
-    "WorldTabSeedMixin"
+    "GridLayoutAccessor",
+    "HistoryPromptKeyboardMixin",
+    "CreateWorldScreenInvoker",
+    "WorldTabSeedMixin",
+    "VerificationSettingsAccessor",
+    "MinecraftVerificationMixin",
+    "PreviewWorldListMixin",
+    "SelectWorldMapMixin",
+    "PreviewGenerationMixin",
+    "PreviewLevelTickMixin"
   ],
   "injectors": {
     "defaultRequire": 1

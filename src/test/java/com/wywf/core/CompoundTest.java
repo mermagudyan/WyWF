@@ -1,7 +1,5 @@
 package com.wywf.core;
 
-// This is a test file. These files have no effect on the main gameplay.
-
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -10,10 +8,11 @@ public class CompoundTest {
     private final QueryParser p = new QueryParser(new KeywordDictionary());
 
     @Test
-    void plainsVillageBinds() {
+    void plainsVillageDoesNotAddAnIndependentBiomeCondition() {
         var q = p.parse("plains village");
         assertTrue(q.structures().contains("minecraft:village_plains"), () -> q.toString());
-        assertTrue(q.biomes().contains("minecraft:plains"), () -> q.toString());
+        assertTrue(q.biomes().isEmpty(), () -> q.toString());
+        assertTrue(p.parse("plains village and plains").biomes().contains("minecraft:plains"));
     }
 
     @Test

@@ -1,7 +1,5 @@
 package com.wywf.core;
 
-// This is a test file. These files have no effect on the main gameplay.
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import com.wywf.core.Modifier;
@@ -28,6 +26,8 @@ class QueryParserTest {
     void pureNumericSeedIsNotAQuery() {
         assertFalse(parser.isQuery("123456789"));
         assertTrue(parser.parse("123456789").isEmpty());
+        assertNull(parser.parse("123456789").error());
+        assertNull(parser.parse("-9223372036854775808").error());
     }
 
     @Test
@@ -170,31 +170,44 @@ class QueryParserTest {
     }
 
     @Test
-    void mansionAutoAddsDarkForest() {
-        ParsedQuery q = parser.parse("mansion");
-        assertTrue(q.structures().contains("minecraft:mansion"));
-        assertTrue(q.biomes().contains("minecraft:dark_forest"));
+    void standaloneStructuresDoNotAddBiomeConditions() {
+        for (String phrase : java.util.List.of("mansion", "desert pyramid", "swamp hut", "nether fortress", "bastion", "end city")) {
+            ParsedQuery plain = parser.parse(phrase);
+            ParsedQuery grouped = parser.parse("(" + phrase + ")");
+            assertNull(plain.error(), phrase);
+            assertNull(grouped.error(), phrase);
+            assertEquals(1, plain.structures().size(), phrase);
+            assertEquals(plain.structures(), grouped.structures(), phrase);
+            assertTrue(plain.biomes().isEmpty(), phrase);
+            assertTrue(grouped.biomes().isEmpty(), phrase);
+        }
+        assertEquals(java.util.List.of("minecraft:end_city"), parser.parse("end city").structures());
     }
 
     @Test
-    void desertPyramidAutoAddsDesert() {
-        ParsedQuery q = parser.parse("desert pyramid");
-        assertTrue(q.structures().contains("minecraft:desert_pyramid"));
-        assertTrue(q.biomes().contains("minecraft:desert"));
-    }
-
-    @Test
-    void swampHutAutoAddsSwamp() {
-        ParsedQuery q = parser.parse("swamp hut");
-        assertTrue(q.structures().contains("minecraft:swamp_hut"));
-        assertTrue(q.biomes().contains("minecraft:swamp"));
-    }
-
-    @Test
-    void explicitBiomeOverridesImplicit() {
+    void explicitBiomeRemainsPartOfTheQuery() {
         ParsedQuery q = parser.parse("dark forest mansion");
         assertTrue(q.structures().contains("minecraft:mansion"));
         assertTrue(q.biomes().contains("minecraft:dark_forest"));
+    }
+
+    @Test
+    void allDistanceSpellingsUseTheSameUpperLimit() {
+        for (String prefix : java.util.List.of("between 0..4096", "between 0 to 4096", "0..4096", "0 to 4096",
+                "0do4096", "within 4096", "exactly 2 within 4096")) {
+            var query = parser.parse(prefix + " village");
+            assertNull(query.error(), prefix);
+            assertTrue(query.ignoredWords().isEmpty(), prefix);
+            assertEquals(4096, query.terms().getFirst().betweenMax, prefix);
+        }
+        for (String prefix : java.util.List.of("between 0..2147483647", "between 0 to 2147483648",
+                "0..99999999999999999999999", "0 to 4097", "0do4097", "within 4097", "exactly 2 within 4097",
+                "between -1..64", "between 0..-64", "-1..64", "within -1", "between 100..20", "between 0..")) {
+            assertNotNull(parser.parse(prefix + " village").error(), prefix);
+        }
+        assertNotNull(parser.parse("village OR (0..4097 forest)").error());
+        assertNotNull(parser.parse("FTP 42 around 0 0 within 16384 step 128: within 4097 village").error());
+        assertNull(parser.parse("FTP 42 around 0 0 within 16384 step 128: 0..4096 village").error());
     }
 
     @Test

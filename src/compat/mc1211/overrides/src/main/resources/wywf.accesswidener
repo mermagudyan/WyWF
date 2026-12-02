@@ -1,0 +1,18 @@
+accessWidener v2 named
+
+# Reusable climate sampler needs to reference these leaf density-function types
+# (marked protected in the InnerClasses attribute) to swap them for mutable-noise
+# equivalents while reusing the seed-independent graph. See ReusableClimateSampler.
+accessible	class	net/minecraft/world/level/levelgen/DensityFunctions$Noise
+accessible	class	net/minecraft/world/level/levelgen/DensityFunctions$ShiftA
+accessible	class	net/minecraft/world/level/levelgen/DensityFunctions$ShiftB
+accessible	class	net/minecraft/world/level/levelgen/DensityFunctions$ShiftedNoise
+
+# ExclusionZone enforcement: need to read the exclusion zone from each placement
+# to reject chunks blocked by nearby structures from another set.
+accessible method	net/minecraft/world/level/levelgen/structure/placement/StructurePlacement exclusionZone ()Ljava/util/Optional;
+
+accessible method net/minecraft/world/level/entity/PersistentEntitySectionManager processPendingLoads ()V
+accessible field net/minecraft/client/gui/screens/worldselection/WorldSelectionList$WorldListEntry summary Lnet/minecraft/world/level/storage/LevelSummary;
+accessible field net/minecraft/world/level/levelgen/structure/pools/ListPoolElement elements Ljava/util/List;
+accessible field net/minecraft/world/level/levelgen/structure/pools/SinglePoolElement template Lcom/mojang/datafixers/util/Either;

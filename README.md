@@ -1,6 +1,6 @@
 # What you Want to Find (WyWF)
 
-A client-side Fabric mod for Minecraft 1.21.x that turns the **Seed** field in the world-creation screen into a
+A client-side Fabric mod for Minecraft 1.21.1–1.21.11 that turns the **Seed** field in the world-creation screen into a
 natural-language search bar. Instead of a number, you describe the world you want
 and the mod searches for a seed that matches — fully offline, without generating
 chunks.
@@ -8,24 +8,26 @@ chunks.
 ## Version compatibility
 
 <table>
-<tr><th rowspan="2">Minecraft version</th><th colspan="6" style="text-align:center">Version of mod</th></tr>
-<tr><th>1.4.1</th><th>1.4.0</th><th>1.3.x</th><th>1.2.x</th><th>1.1.x</th><th>1.0.x</th></tr>
-<tr><td>1.16.5</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>1.17.1</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>1.18.2</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>1.19.2</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>1.20.1</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>1.20.4</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>1.21.1</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>1.21.5</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>1.21.11</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td></tr>
-<tr><td>26.1</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-<tr><td>26.1.2</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-<tr><td>26.2</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-<tr><td>26.3</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><th rowspan="2">Minecraft version</th><th colspan="7" style="text-align:center">Version of mod</th></tr>
+<tr><th>2.0.0</th><th>1.4.1</th><th>1.4.0</th><th>1.3.x</th><th>1.2.x</th><th>1.1.x</th><th>1.0.x</th></tr>
+<tr><td>1.16.5</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>1.17.1</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>1.18.2</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>1.19.2</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>1.20.1</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>1.20.4</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>1.21.1</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>1.21.5</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>1.21.11</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td></tr>
+<tr><td>26.1</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+<tr><td>26.1.2</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+<tr><td>26.2</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+<tr><td>26.3</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
 </table>
 
-Each MC version has its own jar — pick the one matching your Minecraft version.
+The 2.0.0 multiversion preview supports every Minecraft release from 1.21.1 through 1.21.11. The table also lists compatibility of older WyWF releases.
+
+The 3D relief preview uses OpenGL acceleration on supported GPUs and switches to CPU rendering if the GPU backend fails.
 
 ## What it does
 
@@ -194,28 +196,27 @@ Copy-paste the seed:
 
 ### Prerequisites
 
-- **JDK 25.** The mod is compiled against Java 25 (`sourceCompatibility` /
-  `targetCompatibility = VERSION_25`, `options.release = 25`). Any JDK 25 works
-  (e.g. Eclipse Temurin 25, Oracle, GraalVM). Set `JAVA_HOME` to it before
+- **JDK 21 or newer.** The mod targets Java 21. Set `JAVA_HOME` to it before
   building so Gradle uses the right compiler:
 
   ```bash
   # Linux / macOS
-  export JAVA_HOME=/path/to/jdk-25
+  export JAVA_HOME=/path/to/jdk-21
 
   # Windows (PowerShell)
-  $env:JAVA_HOME = "C:\path\to\jdk-25"
+  $env:JAVA_HOME = "C:\path\to\jdk-21"
   ```
 
 - **No manual Gradle install needed.** The project ships the Gradle Wrapper
   (`gradlew` / `gradlew.bat`), which downloads the correct Gradle version
   automatically.
 - **Internet access on the first build.** Fabric Loom downloads Minecraft
-  1.21.x, the Yarn mappings, Fabric Loader and Fabric API and caches them under
+  1.21.11, the official Mojang mappings, Fabric Loader and Fabric API and caches them under
   `~/.gradle` / `.gradle`. Later builds are offline-friendly.
 
 ### Commands
 
+Check out the `1.21.x` branch of DIY Lib in `../diy-lib-1.21.x` and build it first. Use `-PdiyLibDir=PATH` for another checkout.
 Run the wrapper from the project root. On Windows use `gradlew.bat` instead of
 `./gradlew`.
 
@@ -242,10 +243,10 @@ dependency, so it works out of the box.
 
 ### Output
 
-The built mod jar is written to:
+The default Gradle build targets Minecraft 1.21.11 and writes the JAR to:
 
 ```
-build/libs/wywf-1.4.1+1.21.x.jar
+build/libs/wywf-2.0.0+1.21.x.jar
 ```
 
 (the name is `<archives_base_name>-<mod_version>.jar`, taken from
@@ -253,16 +254,16 @@ build/libs/wywf-1.4.1+1.21.x.jar
 
 ### Troubleshooting
 
-- **`invalid source release: 25` / `release version 25 not supported`** — your
-  `JAVA_HOME` points at an older JDK. Point it at a JDK 25.
+- **`invalid source release: 21` / `release version 21 not supported`** — your
+  `JAVA_HOME` points at an older JDK. Point it at JDK 21 or newer.
 - **First build is slow / downloads a lot** — that is Loom fetching Minecraft
   and the mappings once; subsequent builds are much faster.
 - **Outdated mappings / dependency caches** — run `./gradlew clean` and rebuild.
 
 ## Installation
 
-1. Install Fabric Loader 0.19+ for Minecraft 1.21.x (tested on 1.21.1 and 1.21.11) and Fabric API.
-2. Drop the jar into your `mods/` folder.
+1. Install Java 21, Fabric Loader 0.18.4 or newer, and the Fabric API JAR for your Minecraft version.
+2. Put both 1.21.x preview JARs (WyWF and DIY Lib) in your `mods/` folder. Use the same two preview files on each supported Minecraft version.
 
 ## Extending the dictionary
 

@@ -240,7 +240,7 @@ public final class WywfSettingsScreen extends Screen {
 
         doneButton.render(g, mouseX, mouseY, partialTick);
 
-        GuiGraphicsHelper.drawCenteredString(g, this.font,
+        g.drawCenteredString(this.font,
                 Component.literal("\u00a7l\u00a7fWyWF Settings"), this.width / 2, 8, 0xFFFFFFFF);
     }
 
@@ -279,7 +279,7 @@ public final class WywfSettingsScreen extends Screen {
             @Override void setX(int x) { this.x = x; }
             @Override void setY(int y) { this.y = y; }
             @Override void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-                GuiGraphicsHelper.drawCenteredString(g, font,
+                g.drawCenteredString(font,
                         Component.literal("\u00a7l\u00a7f" + name),
                         x + CONTENT_WIDTH / 2, y + 2, 0xFFFFFFFF);
             }

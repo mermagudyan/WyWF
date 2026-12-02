@@ -10,3 +10,5 @@ pluginManagement {
 }
 
 rootProject.name = 'wywtf'
+
+includeBuild(providers.gradleProperty('diyLibDir').getOrElse('../diy-lib-1.21.x'))

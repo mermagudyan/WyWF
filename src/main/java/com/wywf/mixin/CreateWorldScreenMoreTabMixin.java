@@ -1,7 +1,7 @@
 package com.wywf.mixin;
 
-import com.wywf.client.WywfSettingsScreen;
-import net.minecraft.client.Minecraft;
+import com.wywf.client.SearchConstructorScreen;
+
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.layouts.GridLayout;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
@@ -18,7 +18,7 @@ public abstract class CreateWorldScreenMoreTabMixin {
         if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("modmenu")) return;
 
         try {
-            GridLayout layout = ((GridLayoutTabAccessor) this).wywf_getLayout();
+            GridLayout layout = ((GridLayoutAccessor) this).wywf_layout();
             if (layout != null) {
                 final int[] childCount = {0};
                 layout.visitChildren(w -> childCount[0]++);
@@ -26,8 +26,7 @@ public abstract class CreateWorldScreenMoreTabMixin {
                 layout.addChild(
                         Button.builder(
                                 net.minecraft.network.chat.Component.literal("WyWF Settings"),
-                                b -> Minecraft.getInstance().setScreenAndShow(
-                                        new WywfSettingsScreen(screen))
+                                b -> SearchConstructorScreen.openSettings(screen)
                         ).width(210).build(),
                         nextRow, 0
                 );

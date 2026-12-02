@@ -23,13 +23,22 @@
     "wywf.client.mixins.json"
   ],
   "depends": {
-    "fabricloader": ">=0.18.0",
-    "minecraft": ">=1.21.1 <1.22",
+    "fabricloader": ">=${min_loader_version}",
+    "minecraft": "1.21.11",
     "java": ">=21",
-    "fabric-api": "*"
+    "fabric-api": "*",
+    "diylib": ">=0.1.0"
   },
   "suggests": {
-    "modmenu": "*",
-    "yet-another-config-lib": "*"
+    "modmenu": "*"
+  },
+  "custom": {
+    "modmenu": {
+      "links": {
+        "modmenu.curseforge": "https://www.curseforge.com/minecraft/mc-mods/wywf",
+        "modmenu.modrinth": "https://modrinth.com/mod/wywf",
+        "modmenu.discord": "https://discord.gg/Y26ez5Vf7v"
+      }
+    }
   }
 }

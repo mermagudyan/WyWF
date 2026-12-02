@@ -1,7 +1,5 @@
 package com.wywf.search;
 
-// This is a test file. These files have no effect on the main gameplay.
-
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import org.junit.jupiter.api.Test;
