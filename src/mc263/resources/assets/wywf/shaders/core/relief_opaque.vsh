@@ -23,8 +23,8 @@ vec3 rgb(int color) {
     return vec3((color >> 16) & 255, (color >> 8) & 255, color & 255) / 255.0;
 }
 
-vec3 bounds(int packed) {
-    return vec3(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255) / 128.0;
+vec3 bounds(int encoded) {
+    return vec3(encoded & 255, (encoded >> 8) & 255, (encoded >> 16) & 255) / 128.0;
 }
 
 vec3 light(vec3 rgbValue, int direction, float shadow) {

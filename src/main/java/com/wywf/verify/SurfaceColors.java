@@ -16,7 +16,7 @@ public final class SurfaceColors {
             int up = z > 0 && s.blocks()[i - s.size()] != null && s.heights()[i - s.size()] != Integer.MIN_VALUE ? i - s.size() : i;
             int dx = s.heights()[i] - s.heights()[left], dz = s.heights()[i] - s.heights()[up];
             int color = switch (layer) {
-                case SURFACE -> BlockMapColors.light(BlockMapColors.surfaceMaterial(s.blocks()[i],
+                case SURFACE -> BlockMapColors.light(BlockMapColors.surfaceMaterial(s.blocks()[i], s.biomes()[i],
                                 s.colors()[i] == legacyWater && liquidWater(s.blocks()[i]) ? 0xFF23434A : s.colors()[i]),
                         water(s.blocks()[i]) ? 1 : 1 - Math.clamp((float)((dx + dz) * .022), -.14f, .25f));
                 case BIOMES -> biomeColor(s, s.biomes()[i], s.x() + x + .5, s.z() + z + .5);

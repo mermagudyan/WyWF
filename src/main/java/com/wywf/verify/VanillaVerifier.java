@@ -48,7 +48,7 @@ final class VanillaVerifier {
 
     private static QueryLogic.Truth verifyTerm(PreviewWorld.Session session,ParsedQuery.Term term,int cx,int cz,List<String> evidence){
         int anchorCount = session.anchors.size();
-        var result = verifyCondition(session, term, cx, cz, evidence);
+        var result = verifyCondition(session, com.wywf.core.TargetDistance.forSearch(term, session.config), cx, cz, evidence);
         if (result != QueryLogic.Truth.YES && session.anchors.size() > anchorCount)
             session.anchors.subList(anchorCount, session.anchors.size()).clear();
         if(session.diagnostics!=null&&result!=QueryLogic.Truth.UNKNOWN)session.diagnostics.add(term.toString(),result==QueryLogic.Truth.YES);

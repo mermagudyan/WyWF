@@ -306,7 +306,7 @@ public final class CandidateReviewScreen extends Screen {
     private void createSelected() {
         if (placeSearch != null) {
             review.selected().ifPresent(result -> {
-                Minecraft.getInstance().keyboardHandler.setClipboard(result.centerX + " " + result.centerZ);
+                Minecraft.getInstance().keyboardHandler.setClipboard(MapTexts.clipboardCoordinates(result.centerX, result.centerZ));
                 coordinatesCopiedUntil = System.currentTimeMillis() + 2000;
             });
             return;

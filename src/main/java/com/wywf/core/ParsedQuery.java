@@ -83,6 +83,26 @@ public final class ParsedQuery {
         q.estimated=true;
         return q;
     }
+    public ParsedQuery forSearch(SearchConfig config) {
+        var converted = new IdentityHashMap<Term, Term>();
+        var effectiveTerms = terms.stream().map(term ->
+                converted.computeIfAbsent(term, key -> TargetDistance.forSearch(key, config))).toList();
+        var effectiveLogic = logic == null ? null : mapTerms(logic, term ->
+                converted.computeIfAbsent(term, key -> TargetDistance.forSearch(key, config)));
+        var query = new ParsedQuery(raw, effectiveTerms, ignoredWords, effectiveLogic, error).withPlace(place);
+        query.estimated = estimated;
+        return query;
+    }
+
+    private static QueryLogic.Node mapTerms(QueryLogic.Node node, java.util.function.UnaryOperator<Term> convert) {
+        return switch (node) {
+            case QueryLogic.Leaf leaf -> new QueryLogic.Leaf(convert.apply(leaf.term()));
+            case QueryLogic.Not not -> new QueryLogic.Not(mapTerms(not.child(), convert));
+            case QueryLogic.Binary binary -> new QueryLogic.Binary(binary.op(), mapTerms(binary.left(), convert),
+                    mapTerms(binary.right(), convert));
+        };
+    }
+
     private PlaceSearch place;
     public PlaceSearch place(){return place;}
     public ParsedQuery withPlace(PlaceSearch value){place=value;return this;}

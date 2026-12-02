@@ -20,6 +20,7 @@ public interface WorldMapSource {
     default void pauseSurface(){}
     List<VerifiedAnchor> anchors();
     default List<VerifiedAnchor> mapAnchors(){return anchors();}
+    default boolean visitedStructure(VerifiedAnchor anchor) { return false; }
     default List<MapFeature> mapFeatures(){return List.of();}
     default java.util.concurrent.CompletableFuture<List<VerifiedAnchor>> confirmMap(java.util.List<com.wywf.map.StructureLayers.Marker> markers){return java.util.concurrent.CompletableFuture.completedFuture(List.of());}
     default java.util.concurrent.CompletableFuture<List<MapFeature>> discoverFeatures(int x,int z,java.util.Set<String> selected){return java.util.concurrent.CompletableFuture.completedFuture(List.of());}

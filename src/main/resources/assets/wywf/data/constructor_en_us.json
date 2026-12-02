@@ -366,7 +366,7 @@
   "wywf.map.search_checking": "Checking found worlds…",
   "wywf.map.distance_footprint": "distance to structure footprint",
   "wywf.map.edit_distance": "Distance from the search center",
-  "wywf.map.edit_range_invalid": "Use a minimum of 0 or more and a maximum from 64 to 4096; minimum must not exceed maximum",
+  "wywf.map.edit_range_invalid": "Enter a range from 0 to 4096 blocks with the smaller distance first",
   "wywf.map.loot_enabled": "Require chest loot",
   "wywf.map.loot_container": "Building or container",
   "wywf.map.loot_item_filter": "Filter available items",

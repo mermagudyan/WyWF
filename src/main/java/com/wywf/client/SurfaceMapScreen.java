@@ -49,8 +49,6 @@ public final class SurfaceMapScreen extends Screen {
     private final FitPreview fitPreview=new FitPreview();
     private FitPreview.Result fitDisplayed;
     private final SurfaceTiles exactTiles=new SurfaceTiles();
-    private final java.util.EnumMap<DimensionSpace, java.util.Set<Long>> requestedBiomePages =
-            new java.util.EnumMap<>(DimensionSpace.class);
     private boolean autoSurface = true, caveBiomes;
     private long stableSince;
     private double lastX=Double.NaN,lastZ,lastScale;
@@ -103,8 +101,6 @@ public final class SurfaceMapScreen extends Screen {
             tab = next;
             layer = next == View.SURFACE ? SurfaceColors.Layer.SURFACE
                     : next == View.TERRAIN ? TERRAIN[terrainIndex] : SurfaceColors.Layer.BIOMES;
-            if (layer == SurfaceColors.Layer.SURFACE && session instanceof SavedMapPreview saved)
-                saved.refreshSavedSurface(dimension, (int)Math.floor(view.x()), (int)Math.floor(view.z()));
             dirty = true;
             rebuildWidgets();
         }, selected -> {});
@@ -131,13 +127,15 @@ public final class SurfaceMapScreen extends Screen {
         if (overview == null) {
             overview = new BiomeMapCanvas(session.result(), 512, view, structures, mapCache);
             overview.dimension(dimension);
+            if (session instanceof SavedMapPreview saved)
+                overview.visitedStructures(marker -> saved.atlas().visitedStructure(dimension, marker));
             overview.borders(grid);
         }
         overview.bounds(left, top, mapWidth, mapHeight);
         overview.resume();
         if (tab == View.GENERAL) initGeneral();
         if (tab == View.TERRAIN) initTerrain();
-        if (tab == View.SURFACE && dimension != DimensionSpace.NETHER) {
+        if (tab == View.SURFACE && dimension != DimensionSpace.NETHER && !(session instanceof SavedMapPreview)) {
             int w = Math.min(180, width - 24);
             addRenderableWidget(DiyVanillaButton.builder(autoSurfaceLabel(), button -> {
                 autoSurface = !autoSurface;
@@ -271,10 +269,14 @@ public final class SurfaceMapScreen extends Screen {
         overview.layer(layer);
         overview.temperature(layer == SurfaceColors.Layer.TEMPERATURE);
         overview.water(layer == SurfaceColors.Layer.WATER);
-        overview.tick();
         boolean topView = showTopBlocks();
-        var surfaceCache = session.surfaceCache(dimension);
-        boolean canLoadSurface = topView
+        boolean exactBiomes = showExactBiomes();
+        var saved = session instanceof SavedMapPreview savedWorld ? savedWorld : null;
+        var surfaceCache = saved == null ? session.surfaceCache(dimension) : saved.atlas().surfaces(dimension);
+        if (saved != null && (topView || exactBiomes)) saved.requestAtlas(dimension, view);
+        overview.recordedBiomes(dimension == DimensionSpace.NETHER ? null : surfaceCache);
+        overview.tick();
+        boolean canLoadSurface = saved == null && topView
                 && surfaceCache != null && session.surfaceExpandable()
                 && !session.cancelled()
                 && session.summary().terminal() && !session.surfaceBusy();
@@ -285,12 +287,9 @@ public final class SurfaceMapScreen extends Screen {
             lastScale=view.scale();
             stableSince=System.currentTimeMillis();
         }
-        boolean exactBiomes = showExactBiomes();
-        if (topView || exactBiomes)
-            exactTiles.update(session, dimension, view, layer, grid, mapWidth, mapHeight);
-        if (exactBiomes && session instanceof SavedMapPreview saved && surfaceCache != null
-                && !saved.cancelled() && System.currentTimeMillis() - stableSince > 400) {
-            requestSavedBiomePage(saved, surfaceCache);
+        if (topView) {
+            if (saved == null) exactTiles.update(session, dimension, view, layer, grid, mapWidth, mapHeight);
+            else exactTiles.update(surfaceCache, session, view, layer, grid, mapWidth, mapHeight);
         }
         if (topView) {
             if(autoSurface&&canLoadSurface && view.scale() <= MAX_TOP_BLOCKS_SCALE && System.currentTimeMillis()-stableSince>400){
@@ -373,23 +372,6 @@ public final class SurfaceMapScreen extends Screen {
             dirty = false;
         }
     }
-    private void requestSavedBiomePage(SavedMapPreview saved, SurfaceCache cache) {
-        boolean readsRegions = SavedSurfaceReader.supportsRegionFiles();
-        var window = SurfaceWindow.around(view, readsRegions ? 256 : 16);
-        var requested = requestedBiomePages.computeIfAbsent(dimension, ignored -> new java.util.LinkedHashSet<>());
-        var missing = window.missing(cache, view.x(), view.z(),
-                (x, z) -> !requested.contains(SurfaceCache.key(x, z)));
-        if (missing == null) return;
-        if (readsRegions) {
-            if (!saved.refreshSavedSurface(dimension, missing[0], missing[1])) return;
-        } else {
-            if (saved.surfaceBusy()) return;
-            saved.requestSurface(dimension, missing[0], missing[1]);
-        }
-        if (requested.size() >= 512) requested.remove(requested.iterator().next());
-        requested.add(SurfaceCache.key(missing[0], missing[1]));
-    }
-
     private String centerLabel() {
         if (session.query().place() != null)
             return "FTP";
@@ -434,7 +416,7 @@ public final class SurfaceMapScreen extends Screen {
             overview.dirty();
         }));
         entries.add(new MapContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
-            minecraft.keyboardHandler.setClipboard(wx + " " + wz);
+            minecraft.keyboardHandler.setClipboard(MapTexts.clipboardCoordinates(wx, wz));
             context = null;
         }));
         context = new MapContextMenu(font, width, height, mouseX, mouseY, entries);
@@ -530,11 +512,6 @@ public final class SurfaceMapScreen extends Screen {
         boolean overviewOnly = layer == SurfaceColors.Layer.SURFACE && dimension == DimensionSpace.OVERWORLD && !topBlocks;
         if (overview != null) overview.drawBase(g, overviewOnly);
         boolean exactBiomes = showExactBiomes();
-        if (exactBiomes) {
-            g.enableScissor(left, top, left + mapWidth, top + mapHeight);
-            exactTiles.draw(g, view, left, top);
-            g.disableScissor();
-        }
         if(layer==SurfaceColors.Layer.MATCH&&fitDisplayed!=null){
             var m=fitDisplayed.map();
             int sx=left+(int)Math.floor(view.pixelX(m.x())),sy=top+(int)Math.floor(view.pixelZ(m.z()));
@@ -544,7 +521,8 @@ public final class SurfaceMapScreen extends Screen {
             g.disableScissor();
         }
         var s = dimension == DimensionSpace.OVERWORLD && !caveView() && !overviewOnly ? displayed : null;
-        var surfaceCache = session.surfaceCache(dimension);
+        var surfaceCache = session instanceof SavedMapPreview saved
+                ? saved.atlas().surfaces(dimension) : session.surfaceCache(dimension);
         if (dimension == DimensionSpace.END && topBlocks) s = session.surface(dimension);
         if (s == null && topBlocks) {
             int wx = (int) Math.floor(view.worldX(mx - left)), wz = (int) Math.floor(view.worldZ(my - top));
@@ -556,7 +534,7 @@ public final class SurfaceMapScreen extends Screen {
         }
         boolean pointed = inside(mx, my);
         int pointerX = (int) Math.floor(view.worldX(mx - left)), pointerZ = (int) Math.floor(view.worldZ(my - top));
-        var exactBiome = pointed && exactBiomes ? exactTiles.at(pointerX, pointerZ) : null;
+        var exactBiome = pointed && exactBiomes && surfaceCache != null ? surfaceCache.get(pointerX, pointerZ) : null;
         String coordinates = pointed ? MapTexts.coordinates(pointerX, pointerZ) : null;
         if (s != null) {
             g.enableScissor(left, top, left + mapWidth, top + mapHeight);

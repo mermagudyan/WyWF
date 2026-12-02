@@ -16,6 +16,36 @@ final class MapTiles implements AutoCloseable {
     }
     private final Map<Key, Tile> tiles = new LinkedHashMap<>(64, 0.75f, true);
     private final long seed;
+    private com.wywf.verify.SurfaceCache recordedSource;
+    private long recordedRevision = -1;
+    private Map<Long, com.wywf.verify.SurfaceSnapshot> recorded = Map.of();
+
+    void recordedBiomes(com.wywf.verify.SurfaceCache cache) {
+        long revision = cache == null ? -1 : cache.revision();
+        if (recordedSource == cache && recordedRevision == revision) return;
+        var before = recorded;
+        var next = new HashMap<Long, com.wywf.verify.SurfaceSnapshot>();
+        if (cache != null) for (var tile : cache.tiles())
+            next.put(com.wywf.verify.SurfaceCache.key(tile.x(), tile.z()), tile);
+        next.forEach((key, tile) -> {
+            if (before.get(key) != tile) dirtyRecorded(tile);
+        });
+        before.forEach((key, tile) -> {
+            if (!next.containsKey(key)) dirtyRecorded(tile);
+        });
+        recorded = next;
+        recordedSource = cache;
+        recordedRevision = revision;
+    }
+
+    private void dirtyRecorded(com.wywf.verify.SurfaceSnapshot chunk) {
+        for (var entry : tiles.entrySet()) {
+            var key = entry.getKey();
+            int span = key.step * SIZE, x = key.x * span, z = key.z * span;
+            if (key.y >= 64 && chunk.x() <= x + span && chunk.x() + 16 >= x
+                    && chunk.z() <= z + span && chunk.z() + 16 >= z) entry.getValue().dirty = true;
+        }
+    }
     private int step, y;
 
     MapTiles(long seed) {
@@ -24,6 +54,7 @@ final class MapTiles implements AutoCloseable {
     private boolean borders, water, temperature;
     private DimensionSpace dimension = DimensionSpace.OVERWORLD;
     void dimension(DimensionSpace value) {
+        if (dimension == value) return;
         close();
         dimension = value;
     }
@@ -149,6 +180,9 @@ final class MapTiles implements AutoCloseable {
                 TerrainRaster.upperBoundaries(pixels, map, scale);
             }
             if (dimension == DimensionSpace.END) BiomeMapColors.paintEndVoid(map, pixels, scale);
+            if (key.y >= 64 && !recorded.isEmpty() && (layer == com.wywf.verify.SurfaceColors.Layer.BIOMES
+                    || layer == com.wywf.verify.SurfaceColors.Layer.SURFACE))
+                BiomeMapColors.applyRecorded(pixels, map, scale, recorded, borders);
             tile.biomes.upload(size * scale, size * scale, pixels);
         }
         tile.dirty = false;

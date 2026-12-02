@@ -115,6 +115,51 @@ public final class BiomeMapColors {
         return pixels;
     }
 
+    public static void applyRecorded(int[] pixels, BiomeMapSnapshot map, int scale,
+                                     java.util.Map<Long, com.wywf.verify.SurfaceSnapshot> recorded, boolean borders) {
+        int stride = map.width() * scale, rows = map.height() * scale;
+        double step = map.step() / (double) scale;
+        for (var tile : recorded.values()) {
+            int x0 = Math.max(0, (int)Math.ceil((tile.x() - map.x()) / step - .5));
+            int z0 = Math.max(0, (int)Math.ceil((tile.z() - map.z()) / step - .5));
+            int x1 = Math.min(stride, (int)Math.ceil((tile.x() + tile.size() - map.x()) / step - .5));
+            int z1 = Math.min(rows, (int)Math.ceil((tile.z() + tile.size() - map.z()) / step - .5));
+            for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) {
+                double wx = map.x() + (x + .5) * step, wz = map.z() + (z + .5) * step;
+                int bx = (int)Math.floor(wx), bz = (int)Math.floor(wz);
+                int index = tile.index(bx, bz);
+                String biome = tile.biomes()[index];
+                if (biome == null) continue;
+                var estimate = map.cells()[(z / scale) * map.width() + x / scale];
+                // leave unsampled pixels transparent so the coarser map remains visible
+                if (estimate == null) continue;
+                int pixel = z * stride + x;
+                if (tile.heights()[index] == Integer.MIN_VALUE) {
+                    pixels[pixel] = DimensionSpace.END_VOID_COLOR;
+                    continue;
+                }
+                var sample = sampleAt(estimate, bx, bz, map.step());
+                Integer custom = tile.biomeColors().get(biome);
+                // keep the map's continuous ocean shading where the sampled biome already agrees
+                boolean matches = sample != null && biome.equals(sample.id()) && pixels[pixel] != 0;
+                if (matches && custom == null && !borders) continue;
+                int color = matches && custom == null ? pixels[pixel]
+                        : custom == null ? BiomePalette.mapColor(biome, tile.seed(), wx, wz) : custom;
+                if (!matches && custom == null && biome.contains("ocean")) color = oceanDepth(color, estimate.height());
+                if (borders && (differentRecordedBiome(recorded, biome, bx - 1, bz)
+                        || differentRecordedBiome(recorded, biome, bx, bz - 1))) color = mix(color, 0xFF000000, .35);
+                pixels[pixel] = color;
+            }
+        }
+    }
+
+    private static boolean differentRecordedBiome(java.util.Map<Long, com.wywf.verify.SurfaceSnapshot> tiles,
+                                                  String biome, int x, int z) {
+        var neighbor = tiles.get(com.wywf.verify.SurfaceCache.key(x, z));
+        return neighbor != null && neighbor.biomes()[neighbor.index(x, z)] != null
+                && !biome.equals(neighbor.biomes()[neighbor.index(x, z)]);
+    }
+
     public static int[] endSurface(BiomeMapSnapshot map, int scale) {
         var cells = map.cells();
         int stride = map.width() * scale;

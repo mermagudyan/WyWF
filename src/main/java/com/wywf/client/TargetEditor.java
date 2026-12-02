@@ -1127,7 +1127,7 @@ final class TargetEditor {
         } catch (NumberFormatException invalid) {
             throw new IllegalArgumentException(MapTexts.text("edit_range_invalid"), invalid);
         }
-        if (low < 0 || high < 64 || high > 4096 || low > high || count < (countMode == Modifier.SOME ? 2 : 0) || count > 64) {
+        if (low < 0 || high < 0 || high > 4096 || low > high || count < (countMode == Modifier.SOME ? 2 : 0) || count > 64) {
             throw new IllegalArgumentException(MapTexts.text("edit_range_invalid"));
         }
         LootConstraint loot = null;

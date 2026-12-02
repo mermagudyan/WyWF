@@ -121,16 +121,21 @@ public final class DeepVerifier {
     private static Verdict verifyContext(WorldContext ctx, StructureChecker sc, VanillaBiomeChecker dense,
                                          ParsedQuery query, SearchConfig config, SearchResult r, int biomeRadiusChunks) {
         if (query.hasLogic()) {
+            // A placement near the target only establishes a possible match.
+            boolean uncertainPlacement = query.estimated() && QueryLogic.usesNegationOrXor(query.logic());
             var truth = QueryLogic.evaluate(query.logic(), term -> {
                 if (com.wywf.core.DimensionSpace.external(term)||query.estimated()&&com.wywf.core.TargetDistance.deferred(term)) return QueryLogic.Truth.UNKNOWN;
                 try {
                     var leaf = new ParsedQuery(term.toString(), List.of(term));if(query.estimated())leaf=leaf.estimate();
-                                        boolean pass = verifyContext(ctx, sc, dense, leaf, config, r, biomeRadiusChunks).pass();
+                    boolean pass = verifyContext(ctx, sc, dense, leaf, config, r, biomeRadiusChunks).pass();
+                    if (pass && uncertainPlacement && term.category == KeywordDictionary.Category.STRUCTURE) {
+                        return QueryLogic.Truth.UNKNOWN;
+                    }
                     return pass && (term.biomeRegionCount() || term.loot != null || !term.tags.empty()) ? QueryLogic.Truth.UNKNOWN : QueryLogic.Truth.of(pass);
                 }catch(java.util.concurrent.CancellationException cancelled){throw cancelled;}
                 catch (RuntimeException unavailable) { return QueryLogic.Truth.UNKNOWN; }
             });
-            return truth == QueryLogic.Truth.YES || truth == QueryLogic.Truth.UNKNOWN && query.terms().stream().anyMatch(t -> t.biomeRegionCount() || t.loot != null || !t.tags.empty() || com.wywf.core.DimensionSpace.external(t)||query.estimated()&&com.wywf.core.TargetDistance.deferred(t)) ? ok(0) : fail("logical conditions rejected or unavailable");
+            return truth == QueryLogic.Truth.YES || truth == QueryLogic.Truth.UNKNOWN && query.terms().stream().anyMatch(t -> (uncertainPlacement && t.category == KeywordDictionary.Category.STRUCTURE) || t.biomeRegionCount() || t.loot != null || !t.tags.empty() || com.wywf.core.DimensionSpace.external(t)||query.estimated()&&com.wywf.core.TargetDistance.deferred(t)) ? ok(0) : fail("logical conditions rejected or unavailable");
         }
         int cx = r.centerX, cz = r.centerZ;
         double score = 0;

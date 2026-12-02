@@ -123,7 +123,11 @@ final class ReliefScreen extends Screen {
         focusX = launchX = x;
         focusZ = launchZ = z;
         targets = new ReliefTargets(source, dimension);
-        gpu = ReliefGpu.create(dimension);
+        try {
+            gpu = ReliefGpu.create(dimension);
+        } catch (RuntimeException | LinkageError error) {
+            WYWFClient.LOGGER.warn("GPU relief could not start, using CPU", error);
+        }
         caves = dimension == DimensionSpace.NETHER;
         caveY = switch (dimension) {
             case OVERWORLD -> -32;
@@ -622,7 +626,7 @@ final class ReliefScreen extends Screen {
                         if (submitted - lastRenderLog >= 1_000_000_000L) {
                             lastRenderLog = submitted;
                             WYWFClient.LOGGER.info("[Relief GPU] dimension={} backend={} chunks={}/{} faces={} zoom={} pitch={} submitMs={} frameGapMs={}",
-                                    dimension.id, com.mojang.blaze3d.systems.RenderSystem.getDevice().getDeviceInfo().backendName(),
+                                    dimension.id, com.mojang.blaze3d.systems.RenderSystem.getBackendDescription(),
                                     ready, caveTiles.length, geometry.faces().length / 3, magnification, Math.toDegrees(elevation),
                                     (submitted - submitStart) / 1_000_000.0,
                                     lastUploadedAt == 0 ? 0 : (submitted - lastUploadedAt) / 1_000_000.0);
@@ -631,9 +635,13 @@ final class ReliefScreen extends Screen {
                     }
                     return;
                 }
-            } catch (RuntimeException error) {
+            } catch (RuntimeException | LinkageError error) {
                 WYWFClient.LOGGER.warn("GPU relief disabled for this preview", error);
-                gpu.close();
+                try {
+                    gpu.close();
+                } catch (RuntimeException | LinkageError cleanup) {
+                    error.addSuppressed(cleanup);
+                }
                 gpu = null;
                 if (gpuImage) hasImage = previousImage = gpuImage = false;
             }
@@ -834,7 +842,8 @@ final class ReliefScreen extends Screen {
         int sx = 12 + (int)Math.round((.5 + view.panX() + local.x() * view.pixelsPerBlock() / view.width()) * (width - 24));
         int sy = mapTop + (int)Math.round((.5 + view.panY() + local.y() * view.pixelsPerBlock() / view.height()) * mapHeight());
         if (!inside(sx, sy)) return;
-        int tint = pin.spawn() ? 0xFFFFFFFF : pin.structure() == null ? 0xFF9BE8A5 : 0xFFFFD27D;
+        int tint = pin.spawn() ? 0xFFFFFFFF : pin.structure() == null ? 0xFF9BE8A5
+                : source.visitedStructure(pin.structure()) ? BiomeMapCanvas.VISITED_STRUCTURE_COLOR : 0xFFFFD27D;
         if (pin.spawn()) {
             graphics.fill(sx - 4, sy, sx + 5, sy + 1, tint);
             graphics.fill(sx, sy - 4, sx + 1, sy + 5, tint);

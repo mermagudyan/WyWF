@@ -140,7 +140,7 @@ public final class StructureLayers implements AutoCloseable {
     public boolean requested(String id) {
         return defaults.stream().anyMatch(layer -> DICTIONARY.matchesStructureLayer(layer, id));
     }
-    private volatile boolean paused;
+    private boolean paused;
     private Future<?> task;
     private String last = "";
     private com.wywf.core.DimensionSpace dimension = com.wywf.core.DimensionSpace.OVERWORLD;
@@ -226,14 +226,26 @@ public final class StructureLayers implements AutoCloseable {
     }
 
     public com.wywf.core.DimensionSpace dimension() { return dimension; }
-    public boolean loading() { return task != null && !task.isDone(); }
-    public void paused(boolean value) { paused = value; }
+    public synchronized boolean loading() { return task != null && !task.isDone(); }
+    public synchronized void paused(boolean value) {
+        if (paused == value) return;
+        paused = value;
+        if (paused && loading()) cancelDiscovery();
+    }
+
+    private void cancelDiscovery() {
+        revision++;
+        if (task != null) task.cancel(false);
+        task = null;
+        last = "";
+    }
     public synchronized void request(long seed,int x,int z,int radius){
         var view=new MapViewport(x,z,1);
         view.resize(radius*2,radius*2);
         requestView(seed,view);
     }
     public synchronized void requestView(long seed,MapViewport view) {
+        if (paused) return;
         int tile=1024;while(tile<8192&&tile<view.scale()*96)tile*=2;
         int minX=Math.floorDiv((int)Math.floor(view.worldX(0)),tile),maxX=Math.floorDiv((int)Math.ceil(view.worldX(view.width())),tile);
         int minZ=Math.floorDiv((int)Math.floor(view.worldZ(0)),tile),maxZ=Math.floorDiv((int)Math.ceil(view.worldZ(view.height())),tile);
@@ -258,7 +270,7 @@ public final class StructureLayers implements AutoCloseable {
                 List<Marker> found=new ArrayList<>();
                 Set<String> seen=new HashSet<>();
                 for(var window:windows)for(String id:ids){
-                    while(paused&&revision==version)LockSupport.parkNanos(25_000_000);if(revision!=version)return;
+                    if (revision != version) return;
                     int cx=window[0]+span/2,cz=window[1]+span/2;
                     List<Marker> candidates=new ArrayList<>();
                     // Let the server decide viability so approximate biome heights cannot hide real structures
@@ -271,9 +283,11 @@ public final class StructureLayers implements AutoCloseable {
                     }
                     if(confirmer==null)found.addAll(candidates);
                     else for(int i=0;i<candidates.size();i+=32){
+                        if (revision != version) return;
                         var future=confirmer.apply(List.copyOf(candidates.subList(i,Math.min(candidates.size(),i+32))));
                         while(!future.isDone()){if(revision!=version){future.cancel(false);return;}LockSupport.parkNanos(25_000_000);}
                         try{for(var a:future.join())found.add(new Marker(a.structureId(),a.x(),a.z(),true,a.minX(),a.minZ(),a.maxX(),a.maxZ()));}
+                        catch(CancellationException cancelled){return;}
                         catch(java.util.concurrent.CompletionException error){org.slf4j.LoggerFactory.getLogger(StructureLayers.class).debug("Map confirmation stopped",error);}
                         publish(version,List.copyOf(found));
                     }
@@ -288,7 +302,7 @@ public final class StructureLayers implements AutoCloseable {
         markerVersion.incrementAndGet();
     } }
     @Override public synchronized void close() {
-        revision++; if (task != null) task.cancel(false); last = "";
+        cancelDiscovery();
         predicted = List.of();
         markerVersion.incrementAndGet();
     }

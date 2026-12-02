@@ -10,6 +10,7 @@ import com.wywf.verify.VerifiedAnchor;
 import com.wywf.verify.WorldMapSource;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -19,13 +20,16 @@ final class ReliefTargets implements AutoCloseable {
         String name() { return spawn ? MapTexts.text("spawn_marker") : ResultTexts.name(id); }
     }
 
+    private record StructureStartKey(String id, int chunkX, int chunkZ) {}
+
     private final WorldMapSource source;
     private final DimensionSpace dimension;
     private final Set<String> matchedBiomes;
     private BiomeMaps.Session biomeLookup;
     private BiomeMaps.Request request;
     private List<Pin> biomePins = List.of();
-    private final List<Pin> structures;
+    private List<VerifiedAnchor> structureAnchors;
+    private List<Pin> structures = List.of();
     private Pin spawn;
     private SurfaceSnapshot exact;
     private BiomeMapSnapshot sampled;
@@ -36,11 +40,7 @@ final class ReliefTargets implements AutoCloseable {
         matchedBiomes = source.result().matchedBiomes.stream()
                 .filter(id -> DimensionSpace.of(id) == dimension && !BiomeMapColors.cave(id))
                 .collect(Collectors.toUnmodifiableSet());
-        structures = source.anchors().stream().filter(anchor -> dimension.id.equals(anchor.dimension())).map(anchor -> {
-            int x = anchor.minX() + (anchor.maxX() - anchor.minX()) / 2;
-            int z = anchor.minZ() + (anchor.maxZ() - anchor.minZ()) / 2;
-            return new Pin(anchor.id(), x, Integer.MIN_VALUE, z, anchor, false);
-        }).distinct().toList();
+        refreshStructures();
         var summary = source.summary();
         if (dimension == DimensionSpace.OVERWORLD && summary != null && switch (summary.status()) {
             case PASS, PARTIAL, JOINED -> true;
@@ -48,7 +48,27 @@ final class ReliefTargets implements AutoCloseable {
         }) spawn = new Pin("", summary.spawnX(), summary.spawnY(), summary.spawnZ(), null, true);
     }
 
+    private void refreshStructures() {
+        var anchors = source.mapAnchors();
+        if (anchors.equals(structureAnchors)) return;
+        structureAnchors = List.copyOf(anchors);
+        var pins = new LinkedHashMap<StructureStartKey, Pin>();
+        for (var anchor : structureAnchors) {
+            if (!dimension.id.equals(anchor.dimension())) continue;
+            // Verification and discovery can capture different piece heights for the same start.
+            var key = new StructureStartKey(anchor.structureId(), anchor.x() >> 4, anchor.z() >> 4);
+            var previous = pins.get(key);
+            if (previous != null && anchor.bounds().isEmpty()) continue;
+            int x = anchor.minX() + (anchor.maxX() - anchor.minX()) / 2;
+            int z = anchor.minZ() + (anchor.maxZ() - anchor.minZ()) / 2;
+            String label = previous == null ? anchor.id() : previous.id();
+            pins.put(key, new Pin(label, x, Integer.MIN_VALUE, z, anchor, false));
+        }
+        structures = List.copyOf(pins.values());
+    }
+
     void tick() {
+        refreshStructures();
         if (matchedBiomes.isEmpty()) return;
         var surface = source.surface(dimension);
         if (surface != null && surface != exact) {

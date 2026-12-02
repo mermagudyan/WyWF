@@ -27,6 +27,12 @@ public final class QueryLogic {
             case XOR -> a == Truth.UNKNOWN || b == Truth.UNKNOWN ? Truth.UNKNOWN : Truth.of(a != b);
         };
     }
+    public static boolean usesNegationOrXor(Node node) {
+        if (node instanceof Not) return true;
+        return node instanceof Binary binary && (binary.op == Op.XOR
+                || usesNegationOrXor(binary.left) || usesNegationOrXor(binary.right));
+    }
+
     public static boolean conjunction(Node node) {
         return node instanceof Leaf || node instanceof Binary b && b.op == Op.AND && conjunction(b.left) && conjunction(b.right);
     }

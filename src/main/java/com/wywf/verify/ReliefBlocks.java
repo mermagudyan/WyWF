@@ -198,7 +198,11 @@ public final class ReliefBlocks {
     public static int surfaceColor(BlockState state, BlockGetter level, BlockPos pos, int bottom,
                                    Function<BlockPos, BlockState> block) {
         if (!water(state)) {
-            int tint = DiyBlockColors.sample(state, level, pos);
+            var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            boolean vanillaPlant = usesDefaultPlantPalette(id.getNamespace(), state);
+            boolean customBiome = vanillaPlant && level instanceof net.minecraft.world.level.LevelReader reader
+                    && reader.getBiome(pos).unwrapKey().map(key -> !key.identifier().getNamespace().equals("minecraft")).orElse(false);
+            int tint = vanillaPlant && !customBiome ? DiyBlockColors.NO_TINT : DiyBlockColors.sample(state, level, pos);
             return tint == DiyBlockColors.NO_TINT ? 0xFF000000 | state.getMapColor(level, pos).col
                     : BlockMapColors.surfaceTint(tint);
         }

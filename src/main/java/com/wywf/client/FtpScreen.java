@@ -272,7 +272,9 @@ public final class FtpScreen extends Screen {
         var finding = selectedFinding();
         if (finding == null) return;
         var p = finding.activation() == null ? finding.center() : finding.activation();
-        Minecraft.getInstance().keyboardHandler.setClipboard(p.x() + (p.y() == Integer.MIN_VALUE ? " " : " " + p.y() + " ") + p.z());
+        String coordinates = p.y() == Integer.MIN_VALUE ? MapTexts.clipboardCoordinates(p.x(), p.z())
+                : p.x() + " " + p.y() + " " + p.z();
+        Minecraft.getInstance().keyboardHandler.setClipboard(coordinates);
         message = MapTexts.text("ftp_coords_copied", p.x(), p.z());
     }
 

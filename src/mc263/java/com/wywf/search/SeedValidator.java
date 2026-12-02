@@ -184,6 +184,7 @@ public final class SeedValidator {
             case IN -> IN_ON_BLOCKS;
             case AT -> 128;
             case NEAR -> NEAR_BLOCKS;
+            case BETWEEN -> term.betweenMax;
             default -> structureScanRadiusChunks(term) * 16;
         };
     }
@@ -428,9 +429,14 @@ public final class SeedValidator {
             List<SearchResult> witnesses = new ArrayList<>();
             var evaluator = new SeedValidator(structureChecker,biomeChecker,searchRadiusChunks,biomeRadiusChunks);
             evaluator.estimated=query.estimated();
+            // A placement near the target only establishes a possible match.
+            boolean uncertainPlacement = query.estimated() && QueryLogic.usesNegationOrXor(query.logic());
             var truth = QueryLogic.evaluate(query.logic(), term -> {
                 if (com.wywf.core.DimensionSpace.external(term)||query.estimated()&&TargetDistance.deferred(term)) return QueryLogic.Truth.UNKNOWN;
                 var outcome = evaluator.validate(ctx, seed, (query.estimated() ? new ParsedQuery(term.toString(),List.of(term)).estimate() : new ParsedQuery(term.toString(),List.of(term))), cx, cz);
+                if (outcome.accepted && uncertainPlacement && term.category == KeywordDictionary.Category.STRUCTURE) {
+                    return QueryLogic.Truth.UNKNOWN;
+                }
                 if (outcome.accepted) witnesses.add(outcome.result);
                 return outcome.accepted && (term.biomeRegionCount() || term.loot != null || !term.tags.empty()) ? QueryLogic.Truth.UNKNOWN : QueryLogic.Truth.of(outcome.accepted);
             });

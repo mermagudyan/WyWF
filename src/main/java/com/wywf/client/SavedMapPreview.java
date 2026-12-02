@@ -14,6 +14,7 @@ import java.util.function.Function;
 final class SavedMapPreview implements WorldMapSource {
     private final WorldMapSource original;
     private final Path directory;
+    private final SavedAtlas atlas;
     private final java.util.Queue<Runnable> waiting=new ConcurrentLinkedQueue<>();
     private final Set<VerifiedAnchor> discoveries = new CopyOnWriteArraySet<>();
     private final Set<MapFeature> features = new CopyOnWriteArraySet<>();
@@ -32,6 +33,7 @@ final class SavedMapPreview implements WorldMapSource {
     SavedMapPreview(WorldMapSource source, Path directory) {
         original = source;
         this.directory = directory;
+        atlas = new SavedAtlas(directory, source.result().seed);
         if (source.surface() != null) surfaces.put(source.surface());
         var matches = Set.copyOf(source.anchors());
         try {
@@ -48,6 +50,12 @@ final class SavedMapPreview implements WorldMapSource {
             if (discoveries.size() < 4096 && !matches.contains(anchor)) discoveries.add(anchor);
         }
     }
+    SavedAtlas atlas() { return atlas; }
+
+    void requestAtlas(DimensionSpace dimension, com.wywf.map.MapViewport view) {
+        if (!closed) atlas.request(dimension, view, this::savedBiomes);
+    }
+
     private boolean ensure() {
         if(closed||failed)return false;
         if(preview!=null&&preview.cancelled())preview=null;
@@ -91,15 +99,33 @@ final class SavedMapPreview implements WorldMapSource {
     }
     private <T> CompletableFuture<List<T>> request(Function<PreviewWorld.Session,CompletableFuture<List<T>>> work,Set<T> destination){
         var answer=new CompletableFuture<List<T>>();
-        waiting.add(()->{
-            if(closed||failed||preview==null){
-                answer.completeExceptionally(new CancellationException("Map preview unavailable"));
+        Runnable pending = () -> {
+            if (answer.isDone()) return;
+            var session = preview;
+            if (closed || failed || session == null) {
+                answer.cancel(false);
                 return;
             }
-            work.apply(preview).whenComplete((found,error)->{
-                if(error!=null)answer.completeExceptionally(error);
-                else {for(var item:found)if(destination.size()<4096)destination.add(item);answer.complete(found);}
+            CompletableFuture<List<T>> running;
+            try {
+                running = work.apply(session);
+            } catch (RuntimeException error) {
+                answer.completeExceptionally(error);
+                return;
+            }
+            answer.whenComplete((found, error) -> {
+                if (answer.isCancelled()) running.cancel(false);
             });
+            running.whenComplete((found, error) -> {
+                if (error != null) answer.completeExceptionally(error);
+                else if (answer.complete(found)) {
+                    for (var item : found) if (destination.size() < 4096) destination.add(item);
+                }
+            });
+        };
+        waiting.add(pending);
+        answer.whenComplete((found, error) -> {
+            if (answer.isCancelled()) waiting.remove(pending);
         });
         return answer;
     }
@@ -239,6 +265,17 @@ final class SavedMapPreview implements WorldMapSource {
                 ? preview.surface(dimension) : WorldMapSource.super.surface(dimension);
     }
     public List<VerifiedAnchor> anchors(){return original.anchors();}
+    @Override public boolean visitedStructure(VerifiedAnchor anchor) {
+        var dimension = switch (anchor.dimension()) {
+            case "minecraft:the_nether" -> DimensionSpace.NETHER;
+            case "minecraft:the_end" -> DimensionSpace.END;
+            default -> DimensionSpace.OVERWORLD;
+        };
+        var marker = new StructureLayers.Marker(anchor.id(), anchor.x(), anchor.z(), true,
+                anchor.minX(), anchor.minZ(), anchor.maxX(), anchor.maxZ());
+        return atlas.visitedStructure(dimension, marker);
+    }
+
     public List<VerifiedAnchor> mapAnchors() {
         var all = new LinkedHashSet<>(anchors());
         all.addAll(discoveries);

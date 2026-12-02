@@ -94,7 +94,7 @@ final class CandidateDetailsScreen extends Screen {
             copiedUntil = System.currentTimeMillis() + 2000;
         }).bounds(12, height - 30, actionWidth, 20).build());
         addRenderableWidget(DiyVanillaButton.builder(ResultTexts.label("copy_center"), b -> {
-            Minecraft.getInstance().keyboardHandler.setClipboard(result.centerX + " " + result.centerZ);
+            Minecraft.getInstance().keyboardHandler.setClipboard(MapTexts.clipboardCoordinates(result.centerX, result.centerZ));
             copiedUntil = System.currentTimeMillis() + 2000;
         }).bounds(18 + actionWidth, height - 30, actionWidth, 20).build());
         addRenderableWidget(DiyVanillaButton.builder(ResultTexts.label("back"), b -> onClose())

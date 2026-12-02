@@ -29,7 +29,6 @@ final class SurfaceTiles implements AutoCloseable {
     private long preparedRevision;
     private TileWindow preparedWindow;
     void update(WorldMapSource source,DimensionSpace dimension,MapViewport view,SurfaceColors.Layer next,boolean grid,int width,int height){
-        if(layer!=next||borders!=grid){close();layer=next;borders=grid;}
         var sourceCache=source.surfaceCache(dimension);
         if(sourceCache==null){
             var surface = source.surface(dimension);
@@ -39,6 +38,12 @@ final class SurfaceTiles implements AutoCloseable {
             }
             sourceCache=savedCache;
         }
+        update(sourceCache, source, view, next, grid, width, height);
+    }
+
+    void update(SurfaceCache sourceCache, WorldMapSource source, MapViewport view, SurfaceColors.Layer next,
+                boolean grid, int width, int height) {
+        if(layer!=next||borders!=grid){closeImages();layer=next;borders=grid;}
         long revision = sourceCache.revision();
         var window = TileWindow.visible(view, width, height);
         if (sourceCache == preparedCache && revision == preparedRevision && window.equals(preparedWindow)) return;
@@ -112,12 +117,15 @@ final class SurfaceTiles implements AutoCloseable {
             entry.image.draw(g, box[0], box[1], box[2], box[3]);
         }
     }
-    @Override public void close(){
+    private void closeImages() {
         images.values().forEach(e->e.image.close());
         images.clear();
-        savedCache.clear();
-        savedSurface=null;
         preparedCache = null;
         preparedWindow = null;
+    }
+    @Override public void close(){
+        closeImages();
+        savedCache.clear();
+        savedSurface=null;
     }
 }

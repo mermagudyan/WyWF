@@ -35,6 +35,8 @@ public final class WYWFClient implements ClientModInitializer {
                         com.mojang.blaze3d.platform.InputConstants.KEY_M, mapCategory));
         net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register(
                 (client, screen, width, height) -> com.wywf.client.PauseMapButton.add(client, screen));
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents.CHUNK_LOAD.register(
+                com.wywf.client.PlayerAtlas::chunkLoaded);
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client -> {
             com.wywf.client.PlayerAtlas.tick(client);
             while (openMap.consumeClick()) if (com.wywf.client.ClientPlatform.screen(client) == null)
@@ -42,7 +44,7 @@ public final class WYWFClient implements ClientModInitializer {
         });
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-            com.wywf.client.PlayerAtlas.flush();
+            com.wywf.client.PlayerAtlas.disconnect();
             if (searcher.isRunning()) searcher.cancel();
         });
 

@@ -43,7 +43,7 @@ final class LiveMapScreen extends Screen {
     private final StructureLayers structures;
     private final FitPreview fit = new FitPreview();
     private final MapImage coverage = new MapImage();
-    private final Map<Long, MapImage> images = new LinkedHashMap<>();
+    private final SurfaceTiles surfaceTiles;
     private final CompletableFuture<Optional<SavedWorldMap>> saved;
     private CompletableFuture<Optional<SavedWorldMaps.Discoveries>> savedDiscoveries;
     private SavedWorldMap metadata;
@@ -82,6 +82,7 @@ final class LiveMapScreen extends Screen {
         super(MapTexts.label("live_map"));
         this.parent = parent;
         this.atlas = atlas;
+        surfaceTiles = atlas.topImages();
         playerX = client.player.getBlockX();
         playerZ = client.player.getBlockZ();
         var id = client.level.dimension().identifier().toString();
@@ -98,9 +99,10 @@ final class LiveMapScreen extends Screen {
             structures.worldPreferences(directory);
             var level = server.getLevel(client.level.dimension());
             if (level != null) structures.confirmation(markers -> com.wywf.verify.MapDiscovery.confirmLive(server, level, markers));
-            overview = new BiomeMapCanvas(source, 512, viewport, structures);
+            overview = new BiomeMapCanvas(source, 512, viewport, structures, atlas.biomeImages());
             overview.settings(ConfigStore.load());
             overview.dimension(dimension);
+            overview.visitedStructures(atlas::visitedStructure);
             savedDiscoveries = CompletableFuture.supplyAsync(() -> {
                 try {
                     return SavedWorldMaps.readDiscoveries(directory, seed, net.minecraft.SharedConstants.getCurrentVersion().id());
@@ -148,6 +150,7 @@ final class LiveMapScreen extends Screen {
         viewport.resize(mapWidth, mapHeight);
         if (overview != null) {
             overview.bounds(x, y, mapWidth, mapHeight);
+            overview.borders(borders);
             overview.resume();
             overview.dirty();
         }
@@ -210,7 +213,6 @@ final class LiveMapScreen extends Screen {
     }
 
     private void invalidate() {
-        closeImages();
         revision = -1;
     }
 
@@ -233,6 +235,7 @@ final class LiveMapScreen extends Screen {
             }
         }
         if (overview != null) {
+            overview.recordedBiomes(atlas.surfaces());
             overview.layer(layer());
             overview.temperature(layer() == SurfaceColors.Layer.TEMPERATURE);
             overview.water(layer() == SurfaceColors.Layer.WATER);
@@ -250,8 +253,12 @@ final class LiveMapScreen extends Screen {
             scanLoadedGateways();
             scanSavedGateways();
         }
-        if (revision != atlas.revision() || ++ticks % 8 == 0 || drag)
+        ticks++;
+        if (revision != atlas.revision() || ticks % 4 == 0 || drag)
             refreshTiles();
+        if (!full || layer() == SurfaceColors.Layer.SURFACE)
+            surfaceTiles.update(atlas.surfaces(), null, viewport,
+                    full ? SurfaceColors.Layer.SURFACE : layer(), borders, mapWidth, mapHeight);
     }
 
     private void scanLoadedGateways() {
@@ -317,22 +324,7 @@ final class LiveMapScreen extends Screen {
         visible = atlas.visible(full, ((int)Math.floor(viewport.worldX(0))) & ~15,
                 ((int)Math.floor(viewport.worldZ(0))) & ~15, (int)Math.ceil(viewport.worldX(mapWidth)),
                 (int)Math.ceil(viewport.worldZ(mapHeight)), viewport.x(), viewport.z());
-        images.entrySet().removeIf(entry -> {
-            if (visible.containsKey(entry.getKey()))
-                return false;
-            entry.getValue().close();
-            return true;
-        });
-        int budget = 16;
-        for (var entry : visible.entrySet()) {
-            if (images.containsKey(entry.getKey()))
-                continue;
-            var image = new MapImage();
-            image.upload(16, 16, SurfaceColors.raster(entry.getValue(), layer, borders));
-            images.put(entry.getKey(), image);
-            if (--budget == 0)
-                break;
-        }
+
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
@@ -346,12 +338,8 @@ final class LiveMapScreen extends Screen {
         if (overview != null)
             overview.drawBase(g);
         g.enableScissor(x, y, x + mapWidth, y + mapHeight);
-        for (var entry : visible.entrySet()) {
-            var tile = entry.getValue();
-            var image = images.get(entry.getKey());
-            if (image == null) continue;
-            drawImage(g, image, tile.x(), tile.z(), 16, 16);
-        }
+        if (!full || layer() == SurfaceColors.Layer.SURFACE)
+            surfaceTiles.draw(g, viewport, x, y);
         if (layer() == SurfaceColors.Layer.MATCH && fitted != null) {
             var area = fitted.map();
             drawImage(g, coverage, area.x(), area.z(), area.width() * area.step(), area.height() * area.step());
@@ -404,7 +392,7 @@ final class LiveMapScreen extends Screen {
                     if (overview != null) overview.dirty();
                 }),
                 new MapContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
-                    minecraft.keyboardHandler.setClipboard(wx + " " + wz);
+                    minecraft.keyboardHandler.setClipboard(MapTexts.clipboardCoordinates(wx, wz));
                     context = null;
                 })));
     }
@@ -455,13 +443,8 @@ final class LiveMapScreen extends Screen {
         return true;
     }
 
-    private void closeImages() {
-        images.values().forEach(MapImage::close);
-        images.clear();
-    }
     @Override public void removed() {
         context = null;
-        closeImages();
         visible = Map.of();
         revision = -1;
         coverage.close();

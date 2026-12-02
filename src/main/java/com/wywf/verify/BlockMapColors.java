@@ -12,14 +12,21 @@ public final class BlockMapColors {
         return SURFACE_TINT | (rgb & 0xFFFFFF);
     }
 
-    static int surfaceMaterial(String id, int sampled) {
-        return (sampled & 0xFF000000) == SURFACE_TINT ? 0xFF000000 | sampled : material(id, sampled);
+    static int surfaceMaterial(String id, String biome, int sampled) {
+        boolean tint = (sampled & 0xFF000000) == SURFACE_TINT;
+        boolean defaultPlant = id.startsWith("minecraft:") && (id.endsWith("_leaves") || switch (id) {
+            case "minecraft:grass_block", "minecraft:short_grass", "minecraft:tall_grass",
+                 "minecraft:fern", "minecraft:large_fern", "minecraft:mycelium", "minecraft:oak_leaf_litter" -> true;
+            default -> false;
+        });
+        if (tint && (!defaultPlant || biome != null && !biome.startsWith("minecraft:"))) return 0xFF000000 | sampled;
+        return material(id, 0xFF000000 | sampled);
     }
 
     public static int material(String id, int fallback) {
         if (!id.startsWith("minecraft:")) return fallback;
         return switch (id) {
-            case "minecraft:grass_block", "minecraft:short_grass" -> 0xFF759448;
+            case "minecraft:grass_block", "minecraft:short_grass", "minecraft:tall_grass", "minecraft:fern", "minecraft:large_fern" -> 0xFF759448;
             case "minecraft:mycelium" -> 0xFF6C5F6D;
             case "minecraft:oak_leaves", "minecraft:oak_leaf_litter" -> 0xFF507435;
             case "minecraft:birch_leaves" -> 0xFF789144;

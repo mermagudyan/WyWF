@@ -8,6 +8,10 @@ final class MapTexts {
         return "X " + x + " Z " + z;
     }
 
+    static String clipboardCoordinates(int x, int z) {
+        return x + " ~ " + z;
+    }
+
     static final int EMPHASIS = 0xFFDEDEDE;
     static String text(String key, Object... values) {
         String template = ConstructorTexts.tr("wywf.map." + key);

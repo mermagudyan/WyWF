@@ -10,11 +10,22 @@ final class BiomeMapCanvas implements AutoCloseable {
     final MapViewport view;
     private final SearchResult result;
     final StructureLayers structures;
+    static final int VISITED_STRUCTURE_COLOR = 0xFFAABDFC;
+    private java.util.function.Predicate<StructureLayers.Marker> visitedStructures = marker -> false;
+
+    void visitedStructures(java.util.function.Predicate<StructureLayers.Marker> detector) {
+        visitedStructures = detector;
+    }
+
+    void recordedBiomes(com.wywf.verify.SurfaceCache cache) {
+        tiles.recordedBiomes(cache);
+    }
     private final int resolution;
     private final BiomeMaps.Session session;
     private final BiomeMaps.Scope scope;
     private final boolean ownsScope;
     private final MapTiles tiles;
+    private final boolean ownsTiles;
     private BiomeMapSnapshot displayed;
     private long requestAt;
     private boolean dirty = true, temperature, borders, distances = true;
@@ -56,17 +67,21 @@ final class BiomeMapCanvas implements AutoCloseable {
         this(result, resolution, shared, new StructureLayers(result));
     }
     BiomeMapCanvas(SearchResult result, int resolution, MapViewport shared, StructureLayers structures) {
-        this(result,resolution,shared,structures,BiomeMaps.scope(),true);
+        this(result,resolution,shared,structures,BiomeMaps.scope(),true,null);
+    }
+    BiomeMapCanvas(SearchResult result, int resolution, MapViewport shared, StructureLayers structures, MapTiles tiles) {
+        this(result, resolution, shared, structures, BiomeMaps.scope(), true, tiles);
     }
     BiomeMapCanvas(SearchResult result,int resolution,MapViewport shared,StructureLayers structures,BiomeMaps.Scope scope) {
-        this(result,resolution,shared,structures,scope,false);
+        this(result,resolution,shared,structures,scope,false,null);
     }
-    private BiomeMapCanvas(SearchResult result,int resolution,MapViewport shared,StructureLayers structures,BiomeMaps.Scope scope,boolean ownsScope) {
+    private BiomeMapCanvas(SearchResult result,int resolution,MapViewport shared,StructureLayers structures,BiomeMaps.Scope scope,boolean ownsScope, MapTiles reusedTiles) {
         this.scope=scope;
         this.ownsScope=ownsScope;
         session=BiomeMaps.open(scope);
         this.result = result;
-        tiles = new MapTiles(result.seed);
+        ownsTiles = reusedTiles == null;
+        tiles = ownsTiles ? new MapTiles(result.seed) : reusedTiles;
         this.resolution = resolution;
         this.structures = structures;
         settings(com.wywf.core.ConfigStore.load());
@@ -140,7 +155,7 @@ final class BiomeMapCanvas implements AutoCloseable {
         dirty = true;
         session.invalidate();
         structures.paused(true);
-        tiles.close();
+        if (ownsTiles) tiles.close();
     }
     void resume() {
         if (displayed != null) {
@@ -388,6 +403,7 @@ final class BiomeMapCanvas implements AutoCloseable {
             g.fill(sx - 3, sy - 3, sx + 4, sy + 4, 0xFF182027);
             int color = marker.queryMatched()
                     ? 0xFF9FE3AE : marker.verified() ? 0xFFFFD179 : 0xFFC5BDC2;
+            if (visitedStructures.test(marker)) color = VISITED_STRUCTURE_COLOR;
             var icon = SearchConstructorScreen.icon(marker.id());
             if (icon != null) {
                 g.fill(sx - 9, sy - 9, sx + 9, sy + 9, color);
@@ -405,7 +421,7 @@ final class BiomeMapCanvas implements AutoCloseable {
     @Override public void close() {
         displayed = null;
         session.close();
-        tiles.close();
+        if (ownsTiles) tiles.close();
         structures.close();
         if(ownsScope)
             scope.close();

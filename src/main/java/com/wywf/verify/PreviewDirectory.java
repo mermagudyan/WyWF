@@ -73,5 +73,14 @@ public final class PreviewDirectory {
         }
     }
 
+    static boolean sameDirectory(Path canonical, Path directory) {
+        if (canonical.equals(directory.toAbsolutePath().normalize())) return true;
+        try {
+            return Files.isSameFile(canonical, directory);
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
     private PreviewDirectory() {}
 }

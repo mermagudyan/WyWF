@@ -366,7 +366,7 @@
   "wywf.map.search_checking": "Проверяем найденные миры…",
   "wywf.map.distance_footprint": "до границы строения",
   "wywf.map.edit_distance": "Расстояние от центра поиска",
-  "wywf.map.edit_range_invalid": "Минимум от 0, максимум от 64 до 4096; минимум не больше максимума",
+  "wywf.map.edit_range_invalid": "Укажите диапазон от 0 до 4096 блоков, начиная с меньшего расстояния",
   "wywf.map.loot_enabled": "Искать лут в контейнере",
   "wywf.map.loot_container": "Постройка или контейнер",
   "wywf.map.loot_item_filter": "Фильтр доступных предметов",

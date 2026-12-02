@@ -47,7 +47,9 @@ public final class SearchConfig {
     private boolean stopAtFirstCandidate = false;
     private boolean serverVerification = true;
     private boolean offerSearchHistory = true;
-    private boolean gpuRelief;
+    // reset the earlier opt-in default once when upgrading
+    @com.google.gson.annotations.SerializedName("gpuReliefAuto")
+    private boolean gpuRelief = true;
     private boolean sortCandidatesByDistance = false;
     private KeywordDictionary.Lang queryLanguage = KeywordDictionary.Lang.EN;
     private SearchCenter searchCenter = SearchCenter.SPAWN;

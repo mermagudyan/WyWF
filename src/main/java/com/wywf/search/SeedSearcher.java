@@ -72,7 +72,8 @@ public final class SeedSearcher {
     public boolean verifyCandidate(ParsedQuery query, SearchConfig config, SearchResult result,
                                    java.util.function.BooleanSupplier cancelled) {
         CubiomesBridge.setThreadMode(config.nativeMode());
-        var checkedQuery = config.serverVerification() ? query.estimate() : query;
+        var effective = query.forSearch(config);
+        var checkedQuery = config.serverVerification() ? effective.estimate() : effective;
         try {
             return !DeepVerifier.survivors(contextFactory, structureChecker, checkedQuery, config,
                     List.of(result), config.biomeCheckRadiusChunks(), cancelled).isEmpty();
@@ -127,7 +128,7 @@ public final class SeedSearcher {
         Set<Long> excluded = run.excluded();
         long remainingTime = run.remainingTimeMs(config);
         long remainingSeeds = run.remainingSeeds(config);
-        var available = filterToAvailable(rawQuery);
+        var available = filterToAvailable(rawQuery).forSearch(config);
         ParsedQuery query = config.serverVerification() ? available.estimate() : available;
 
         if (query.isEmpty()) {
@@ -439,7 +440,8 @@ public final class SeedSearcher {
         progress.start(1);
         current.config = config;
         var place=original.place();
-        var query = config.serverVerification() ? original.estimate() : original;
+        var effective = original.forSearch(config);
+        var query = config.serverVerification() ? effective.estimate() : effective;
         var input = current.stream;
         var task=new Thread(()->{
             CubiomesBridge.setThreadMode(config.nativeMode());

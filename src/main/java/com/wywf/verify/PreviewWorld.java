@@ -130,7 +130,7 @@ public final class PreviewWorld {
     public static boolean capture(LevelStorageSource.LevelStorageAccess storage, PackRepository packs,
                                   WorldStem stem, Optional<?> ignored, boolean fresh) {
         Session session = booting;
-        if (session == null || session.joined || !session.directory.equals(storage.getLevelDirectory().path().toAbsolutePath().normalize()))
+        if (session == null || session.joined || !PreviewDirectory.sameDirectory(session.directory, storage.getLevelDirectory().path()))
             return false;
         if (session.server != null) return false;
         if (session.cancelled) {
@@ -221,9 +221,11 @@ public final class PreviewWorld {
         public List<MapFeature> mapFeatures(){return List.copyOf(discoveredFeatures.values());}
         public CompletableFuture<List<VerifiedAnchor>> confirmMap(java.util.List<com.wywf.map.StructureLayers.Marker> markers){
             var future=new CompletableFuture<List<VerifiedAnchor>>();
-            mapWork.add(new MapWork<>(()->{
+            var work = new MapWork<>(()->{
                 var confirmed=MapDiscovery.confirm(this,markers);for(var a:confirmed)if(discoveredAnchors.size()+anchors.size()<4096)discoveredAnchors.put(a.id()+":"+a.x()+":"+a.z(),a);return confirmed;
-            },future));
+            },future);
+            mapWork.add(work);
+            future.whenComplete((found, error) -> { if (future.isCancelled()) mapWork.remove(work); });
             return future;
         }
         public CompletableFuture<List<MapFeature>> discoverFeatures(int x,int z,Set<String> selected){

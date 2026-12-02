@@ -168,7 +168,7 @@ public final class SearchDraft {
                 throw new IllegalArgumentException("Unsupported marker modifier");
             if (quantity < 0 || quantity > 64) throw new IllegalArgumentException("Invalid quantity");
             if (!Double.isFinite(x) || !Double.isFinite(y)) throw new IllegalArgumentException("Non-finite position");
-            if (radius < 64 || radius > 4096 || minRadius < 0 || minRadius > radius) {
+            if (radius < 0 || radius > 4096 || minRadius < 0 || minRadius > radius) {
                 throw new IllegalArgumentException("Invalid distance interval");
             }
         }
@@ -256,7 +256,7 @@ public final class SearchDraft {
     }
     public void configure(Target target,int minimum,int maximum,Modifier mode,int quantity,LootConstraint loot,boolean pinned,StructureTags tags) {
         Placement old = placement(target).orElseThrow();
-        double distance = Math.log(maximum / 64.0) / Math.log(64);
+        double distance = Math.log(Math.max(64, maximum) / 64.0) / Math.log(64);
         double angle = Math.atan2(old.y(), old.x());
         Placement next = new Placement(target, Math.cos(angle) * distance, Math.sin(angle) * distance, mode == null ? minimum : 0, maximum, mode, quantity, loot,pinned,tags);
         endMove();
