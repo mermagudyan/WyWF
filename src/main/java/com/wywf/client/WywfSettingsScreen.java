@@ -1,5 +1,7 @@
 package com.wywf.client;
 
+import dev.diylib.client.ui.DiyLegacyScreen;
+
 import com.wywf.core.ConfigStore;
 import com.wywf.core.KeywordDictionary;
 import com.wywf.core.SearchConfig;
@@ -11,9 +13,9 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
+import com.wywf.client.LegacyGui.TypedCharacter;
+import dev.diylib.client.input.KeyEvent;
+import dev.diylib.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
@@ -22,7 +24,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 
-public final class WywfSettingsScreen extends Screen {
+public final class WywfSettingsScreen extends DiyLegacyScreen {
 
     private static final int CONTENT_WIDTH = 340;
     private static final int ROW_HEIGHT = 24;
@@ -98,7 +100,7 @@ public final class WywfSettingsScreen extends Screen {
 
         doneButton = Button.builder(Component.literal("Done"), b -> {
             ConfigStore.save(config);
-            Minecraft.getInstance().setScreenAndShow(parent);
+            Minecraft.getInstance().setScreen(parent);
         }).bounds(this.width / 2 - 75, this.height - FOOTER_HEIGHT + 6, 150, 20).build();
         addWidget(doneButton);
 
@@ -204,14 +206,14 @@ public final class WywfSettingsScreen extends Screen {
 
     @Override
     public void onClose() {
-        Minecraft.getInstance().setScreenAndShow(parent);
+        Minecraft.getInstance().setScreen(parent);
     }
 
     @Override
     public boolean shouldCloseOnEsc() { return true; }
 
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double h, double amount) {
+    public boolean mouseScrolled(double mouseX, double mouseY, double amount) {
         scrollOffset -= (int) (amount * 16);
         clampScroll();
         repositionRows();
@@ -219,8 +221,8 @@ public final class WywfSettingsScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        super.render(g, mouseX, mouseY, partialTick);
+    protected void drawForeground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        drawWidgets(g, mouseX, mouseY, partialTick);
 
         g.fill(0, HEADER_HEIGHT, this.width, this.height - FOOTER_HEIGHT, 0x80000000);
 
@@ -240,7 +242,7 @@ public final class WywfSettingsScreen extends Screen {
 
         doneButton.render(g, mouseX, mouseY, partialTick);
 
-        GuiGraphicsHelper.drawCenteredString(g, this.font,
+        g.drawCenteredString(this.font,
                 Component.literal("\u00a7l\u00a7fWyWF Settings"), this.width / 2, 8, 0xFFFFFFFF);
     }
 
@@ -279,7 +281,7 @@ public final class WywfSettingsScreen extends Screen {
             @Override void setX(int x) { this.x = x; }
             @Override void setY(int y) { this.y = y; }
             @Override void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-                GuiGraphicsHelper.drawCenteredString(g, font,
+                g.drawCenteredString(font,
                         Component.literal("\u00a7l\u00a7f" + name),
                         x + CONTENT_WIDTH / 2, y + 2, 0xFFFFFFFF);
             }

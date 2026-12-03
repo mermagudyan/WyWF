@@ -4,7 +4,9 @@
   "version": "${version}",
   "name": "What you Want to Find",
   "description": "Turn the world-creation Seed box into a natural-language search.",
-  "authors": ["mermagudyan"],
+  "authors": [
+    "mermagudyan"
+  ],
   "contact": {
     "homepage": "https://www.curseforge.com/minecraft/mc-mods/wywf",
     "sources": "https://github.com/mermagudyan/WyWF",
@@ -15,21 +17,34 @@
   "environment": "client",
   "accessWidener": "wywf.accesswidener",
   "entrypoints": {
-    "client": ["com.wywf.WYWFClient"],
-    "modmenu": ["com.wywf.client.ModMenuIntegration"]
+    "client": [
+      "com.wywf.WYWFClient"
+    ],
+    "modmenu": [
+      "com.wywf.client.ModMenuIntegration"
+    ]
   },
   "mixins": [
     "wywf.mixins.json",
     "wywf.client.mixins.json"
   ],
   "depends": {
-    "fabricloader": ">=0.18.0",
-    "minecraft": ">=1.21.1 <1.22",
-    "java": ">=21",
-    "fabric-api": "*"
+    "fabricloader": ">=${min_loader_version}",
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabric-api": "*",
+    "diylib": ">=0.1.0"
   },
   "suggests": {
-    "modmenu": "*",
-    "yet-another-config-lib": "*"
+    "modmenu": "*"
+  },
+  "custom": {
+    "modmenu": {
+      "links": {
+        "modmenu.curseforge": "https://www.curseforge.com/minecraft/mc-mods/wywf",
+        "modmenu.modrinth": "https://modrinth.com/mod/wywf",
+        "modmenu.discord": "https://discord.gg/Y26ez5Vf7v"
+      }
+    }
   }
 }
