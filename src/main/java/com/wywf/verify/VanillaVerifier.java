@@ -43,7 +43,8 @@ final class VanillaVerifier {
         }
         var status = failed ? VerificationSummary.Status.FAIL : partial ? VerificationSummary.Status.PARTIAL : VerificationSummary.Status.PASS;
         return new VerificationSummary(status, spawn.getX(), spawn.getY(), spawn.getZ(), evidence,
-                failed ? "At least one condition failed; see evidence" : partial ? "Only listed witnesses are confirmed; remaining constraints are not proven" : "All supported conditions confirmed");
+                failed ? "At least one condition failed; see evidence" : partial ? "Only listed witnesses are confirmed; remaining constraints are not proven" : "All supported conditions confirmed",
+                status == VerificationSummary.Status.PASS ? session.anchors() : List.of());
     }
 
     private static QueryLogic.Truth verifyTerm(PreviewWorld.Session session,ParsedQuery.Term term,int cx,int cz,List<String> evidence){

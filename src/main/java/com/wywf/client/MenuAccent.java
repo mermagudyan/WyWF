@@ -24,7 +24,7 @@ final class MenuAccent {
         return DiyAccent.text(text, palette[0], palette[1]);
     }
 
-    static Component heading(String text) { return DiyAccent.monochrome(text, MenuColors.GOLD); }
+    static Component heading(String text) { return DiyAccent.heading(text); }
 
     static int[] selectionColors() {
         return colors(0xFFB7E8BF, 0xFFD8BE7F);

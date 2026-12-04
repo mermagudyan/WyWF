@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
+// the standalone find this place screen is archived for now
 public final class FtpScreen extends Screen {
     private final CreateWorldScreen creator;
     private final Screen parent;

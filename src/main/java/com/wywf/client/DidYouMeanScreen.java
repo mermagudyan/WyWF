@@ -1,7 +1,6 @@
 package com.wywf.client;
 
 import dev.diylib.client.ui.DiyVanillaButton;
-import com.wywf.WYWFClient;
 import com.wywf.core.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -17,7 +16,6 @@ import java.util.regex.Pattern;
 public final class DidYouMeanScreen extends Screen {
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}_-]+");
 
-    private final Component heading = MenuAccent.heading(title.getString());
     private final Screen back;
     private final String original;
     private final String corrected;
@@ -29,7 +27,7 @@ public final class DidYouMeanScreen extends Screen {
     public DidYouMeanScreen(CreateWorldScreen parent, String original, Map<String, String> corrections,
                             ParsedQuery parsed, SearchConfig config) {
         this(parent, original, corrections, parsed.error() == null && !parsed.isEmpty(), queryText -> {
-            ParsedQuery query = WYWFClient.parser().parse(queryText);
+            ParsedQuery query = new QueryParser(new KeywordDictionary(config.queryLanguage())).parse(queryText);
             if (query.error() != null || query.isEmpty()) {
                 Minecraft.getInstance().setScreenAndShow(new QuerySyntaxScreen(parent, query, config));
                 return;
@@ -77,7 +75,7 @@ public final class DidYouMeanScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         BlockMenuSkin.panel(g, skin, panelX, panelY, panelWidth, panelHeight, 0xFF83BC9D, 0xFFD9BA86);
-        g.centeredText(font, heading, width / 2, panelY + 10, 0xFFFFFFFF);
+        g.centeredText(font, MenuAccent.heading(title.getString()), width / 2, panelY + 10, 0xFFFFFFFF);
         int area = (panelHeight - 60) / 2;
         int firstY = panelY + 29;
         int secondY = firstY + area;
@@ -105,10 +103,10 @@ public final class DidYouMeanScreen extends Screen {
                 corrections.getOrDefault(word.group().toLowerCase(Locale.ROOT), word.group())));
     }
 
-    public static Map<String, String> findCorrections(List<String> ignoredWords) {
+    public static Map<String, String> findCorrections(List<String> ignoredWords, KeywordDictionary dictionary) {
         Map<String, String> corrections = new LinkedHashMap<>();
         for (String word : ignoredWords) {
-            String fix = WYWFClient.dictionary().findSuggestion(word);
+            String fix = dictionary.findSuggestion(word);
             if (fix != null) corrections.put(word, fix);
         }
         return corrections;

@@ -3,6 +3,7 @@ package com.wywf.verify;
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
 import com.wywf.core.*;
+import com.wywf.mixin.PreviewChunkTicketAccess;
 import com.wywf.mixin.VerificationSettingsAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -11,11 +12,21 @@ import net.minecraft.client.gui.screens.worldselection.WorldOpenFlows;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.RegistryLayer;
+import net.minecraft.server.level.ChunkLevel;
+import net.minecraft.server.level.ChunkResult;
+import net.minecraft.server.level.Ticket;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.server.WorldStem;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.level.progress.LoggingLevelLoadListener;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
+import net.minecraft.world.level.storage.LevelDataAndDimensions;
+import net.minecraft.world.level.storage.PrimaryLevelData;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import java.nio.file.*;
@@ -110,11 +121,22 @@ public final class PreviewWorld {
                     }
                 }
             }
-            Function<net.minecraft.core.HolderLookup.Provider, WorldDimensions> dimensions = lookup ->
-                    WorldDimensions.CODEC.codec().parse(RegistryOps.create(JsonOps.INSTANCE, lookup), encoded).getOrThrow();
-            new WorldOpenFlows(client, client.getLevelSource()).createFreshLevel(directory.getFileName().toString(),
-                    accessor.wywf_previewSettings(ui.isDebug()),
-                    new WorldOptions(result.seed, ui.isGenerateStructures(), ui.isBonusChest()), dimensions, progress);
+            net.minecraft.world.level.WorldDataConfiguration.CODEC.encodeStart(JsonOps.INSTANCE, context.dataConfiguration())
+                    .result().ifPresent(data -> session.reliefCache = new ReliefDiskCache(
+                            result.seed + "|" + ui.isGenerateStructures() + "|" + ui.isBonusChest() + "|" + data + "|" + encoded,
+                            directory.resolve("datapacks")));
+            var dimensions = WorldDimensions.CODEC.codec().parse(
+                    RegistryOps.create(JsonOps.INSTANCE, context.worldgenLoadContext()), encoded).getOrThrow();
+            var baked = dimensions.bake(context.datapackDimensions());
+            var registries = context.worldgenRegistries().replaceFrom(RegistryLayer.DIMENSIONS, baked.dimensionsRegistryAccess());
+            var worldData = new PrimaryLevelData(accessor.wywf_previewSettings(ui.isDebug()),
+                    baked.specialWorldProperty(), baked.lifecycle());
+            var settings = new WorldGenSettings(new WorldOptions(result.seed, ui.isGenerateStructures(), ui.isBonusChest()), dimensions);
+            session.storage = client.getLevelSource().validateAndCreateAccess(directory.getFileName().toString());
+            // the create-world screen already loaded the datapacks. Open separate pack handles and world storage per seed
+            new WorldOpenFlows(client, client.getLevelSource()).createLevelFromExistingSettings(session.storage,
+                    context.dataPackResources(), registries, new LevelDataAndDimensions.WorldDataAndGenSettings(worldData, settings),
+                    Optional.of(session.rules));
             if (session.server == null && !session.cancelled) {
                 session.error("World resources could not be loaded");
                 client.setScreenAndShow(progress);
@@ -134,6 +156,7 @@ public final class PreviewWorld {
             return false;
         if (session.server != null) return false;
         if (session.cancelled) {
+            if (session.storage == storage) session.storage = null;
             try {
                 stem.close();
             } finally {
@@ -177,6 +200,21 @@ public final class PreviewWorld {
         Session session = active.get();
         if (session != null && !session.joined) session.cancel();
     }
+    public static void shutdownBeforeClientClose() {
+        Session session = active.get();
+        IntegratedServer preview = session == null || session.joined ? null : session.server;
+        shutdown();
+        if (preview == null || preview.getRunningThread() == Thread.currentThread()) return;
+        try {
+            // close the private world while Minecraft's generation workers are still available
+            preview.getRunningThread().join(5000);
+            if (preview.getRunningThread().isAlive())
+                org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Preview server still shutting down");
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     public static void shutdown() {
         shutdownExcept(List.of());
     }
@@ -191,6 +229,7 @@ public final class PreviewWorld {
     }
     public static final class Session implements WorldMapSource {
         public SearchDiagnostics diagnostics;
+        private ReliefDiskCache reliefCache;
         public final SearchResult result;
         public final ParsedQuery query;
         public final SearchConfig config;
@@ -208,7 +247,7 @@ public final class PreviewWorld {
         private PackRepository packs;
         private WorldStem stem;
         private volatile boolean cancelled, joined, joinPending, parked;
-        private record MapWork<T>(java.util.concurrent.Callable<T> task,CompletableFuture<T> future){}
+        private record MapWork<T>(Callable<T> task, CompletableFuture<T> future) {}
         private final java.util.Queue<MapWork<?>> mapWork=new ConcurrentLinkedQueue<>();
         private final java.util.concurrent.atomic.AtomicBoolean mapBusy=new java.util.concurrent.atomic.AtomicBoolean();
         private final java.util.Map<String,VerifiedAnchor> discoveredAnchors=new ConcurrentHashMap<>();
@@ -257,6 +296,12 @@ public final class PreviewWorld {
 
         @Override public CompletableFuture<List<ReliefTile>> reliefPage(ReliefRequest request, Set<Long> alreadySaved,
                                                                java.util.function.Consumer<List<ReliefTile>> partial) {
+            if (reliefCache == null) return generateReliefPage(request, alreadySaved, partial);
+            return reliefCache.page(request, alreadySaved, () -> generateReliefPage(request, alreadySaved, partial));
+        }
+
+        private CompletableFuture<List<ReliefTile>> generateReliefPage(ReliefRequest request, Set<Long> alreadySaved,
+                                                                        java.util.function.Consumer<List<ReliefTile>> partial) {
             var future = new CompletableFuture<List<ReliefTile>>();
             var work = new MapWork<>(() -> {
                 checkpoint();
@@ -264,12 +309,30 @@ public final class PreviewWorld {
                 Integer slice = request.cut() == null ? null : Math.clamp(request.cut(), level.getMinY(), level.getMaxY() - 1);
                 var result = new java.util.ArrayList<ReliefTile>();
                 var status = net.minecraft.world.level.chunk.status.ChunkStatus.FULL;
-                for (int dz = 0; dz < ReliefBlocks.SIZE; dz += 16) for (int dx = 0; dx < ReliefBlocks.SIZE; dx += 16) {
+                var origins = request.missingByDistance(alreadySaved);
+                var cache = level.getChunkSource();
+                var requests = new ArrayDeque<CompletableFuture<ChunkResult<ChunkAccess>>>();
+                int levelForFull = ChunkLevel.byStatus(status);
+                // like the player's chunk loader, submit the region's tickets
+                // before propagating distance levels through the shared neighbors
+                for (var origin : origins) {
                     if (future.isCancelled()) return List.of();
-                    int x = request.x() + dx, z = request.z() + dz;
-                    if (alreadySaved.contains(SurfaceCache.key(x, z))) continue;
-                    checkpoint();
-                    var chunk = chunk(level, x >> 4, z >> 4, status);
+                    int cx = origin.x() >> 4, cz = origin.z() >> 4;
+                    trackChunk(level, cx, cz, status);
+                    cache.addTicket(new Ticket(
+                            TicketType.UNKNOWN, levelForFull),
+                            new ChunkPos(cx, cz));
+                }
+                if (!origins.isEmpty())
+                    ((PreviewChunkTicketAccess) cache).wywf_updateChunkTickets();
+                for (var origin : origins)
+                    requests.addLast(((PreviewChunkTicketAccess) cache).wywf_requestChunk(
+                            origin.x() >> 4, origin.z() >> 4, status, false));
+                for (var origin : origins) {
+                    if (future.isCancelled()) return List.of();
+                    int x = origin.x(), z = origin.z();
+                    var chunk = awaitChunk(cache, requests.removeFirst(), future::isCancelled)
+                            .orElseThrow(() -> new IllegalStateException("Chunk generation failed"));
                     var neighbors = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<
                             java.util.Optional<net.minecraft.world.level.chunk.ChunkAccess>>();
                     int fog = request.dimension() == DimensionSpace.NETHER && request.containsFocus(x, z)
@@ -278,7 +341,7 @@ public final class PreviewWorld {
                             chunk::getBlockState, (wx, wz) -> chunk.getHeight(
                                     net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15),
                             (wx, wz) -> {
-                                long key = SurfaceCache.key(wx, wz);
+                                long key = SurfaceCache.key(wx >> 4, wz >> 4);
                                 var neighbor = neighbors.get(key);
                                 if (neighbor == null) {
                                     neighbor = java.util.Optional.ofNullable(level.getChunkSource().getChunkNow(wx >> 4, wz >> 4));
@@ -309,19 +372,31 @@ public final class PreviewWorld {
             if(mapWork.isEmpty()||mapBusy.get())return;
             if(cancelled||joined){cancelMapWork("Map preview closed");return;}
             if(!summary.terminal()||surfaceBusy.get()||closing.get())return;
-            if(parked||server==null){requestSurface(result.centerX,result.centerZ);return;}
-            if (!mapBusy.compareAndSet(false, true)) return;
-            var job = mapWork.poll();
-            if (job == null) {
-                mapBusy.set(false);
+            if (parked) {
+                scheduleSurface(null);
                 return;
             }
-            server.execute(() -> runMap(job));
+            var running = server;
+            if (running == null || !running.isReady()) return;
+            if (!mapBusy.compareAndSet(false, true)) return;
+            running.execute(this::drainMapWork);
         }
         private void cancelMapWork(String reason) {
             MapWork<?> work;
             while ((work = mapWork.poll()) != null)
                 work.future.completeExceptionally(new CancellationException(reason));
+        }
+
+        private void drainMapWork() {
+            try {
+                MapWork<?> job;
+                while (!cancelled && pendingSurface == null && (job = mapWork.poll()) != null) {
+                    if (!job.future().isCancelled()) runMap(job);
+                }
+            } finally {
+                mapBusy.set(false);
+                if (pauseSurface && !surfaceBusy.get()) park();
+            }
         }
 
         private <T> void runMap(MapWork<T> job){
@@ -330,7 +405,6 @@ public final class PreviewWorld {
                 deadline=System.nanoTime()+90_000_000_000L;if(!job.future.isCancelled())job.future.complete(job.task.call());
             }
             catch(Exception error){job.future.completeExceptionally(error);}
-            finally{mapBusy.set(false);if(pauseSurface&&!surfaceBusy.get())park();}
         }
         private volatile VerificationSummary summary = new VerificationSummary(VerificationSummary.Status.BOOTING,
                 0, 0, 0, List.of(), "");
@@ -348,6 +422,10 @@ public final class PreviewWorld {
         }
         public List<SurfaceSnapshot> surfaceTiles(){return surfaceCache.tiles();}
         void tile(DimensionSpace dimension, SurfaceSnapshot tile) { surfaceCache(dimension).put(tile); }
+        @Override public void prepareRelief() {
+            pendingSurface = null;
+            pauseSurface = false;
+        }
         public void pauseSurface(){
             pendingSurface=null;
             pauseSurface=true;if(!surfaceBusy.get()&&!mapBusy.get())park();
@@ -424,13 +502,17 @@ public final class PreviewWorld {
             requestSurface(DimensionSpace.OVERWORLD, x, z);
         }
         @Override public void requestSurface(DimensionSpace dimension, int x, int z) {
-            if (surfaceCache(dimension) == null) return;
+            if (surfaceCache(dimension) != null) scheduleSurface(new SurfaceRequest(dimension, x, z));
+        }
+
+        // a queued 3D request can reopen the verified world without sampling a 2D surface first
+        private void scheduleSurface(SurfaceRequest request) {
             IntegratedServer running;
             boolean reopen;
             synchronized (PreviewWorld.class) {
                 synchronized (this) {
                     if (mapBusy.get() && !cancelled && !joined) {
-                        pendingSurface = new SurfaceRequest(dimension, x, z);
+                        if (request != null) pendingSurface = request;
                         return;
                     }
                     if (cancelled || joined || joinRequested || !summary.terminal() || closing.get()) return;
@@ -438,10 +520,11 @@ public final class PreviewWorld {
                     if (owner != null && owner != this) return;
                     running = server;
                     reopen = parked;
-                    if (reopen == (running != null) || !surfaceBusy.compareAndSet(false, true)) return;
+                    if (reopen == (running != null) || !reopen && request == null
+                            || !surfaceBusy.compareAndSet(false, true)) return;
                     pauseSurface = false;
                     if (reopen) {
-                        expanding = new SurfaceRequest(dimension, x, z);
+                        expanding = request;
                         progress = com.wywf.client.ClientPlatform.screen(Minecraft.getInstance());
                         parked = false;
                         retained.remove(this);
@@ -470,15 +553,24 @@ public final class PreviewWorld {
                 }
                 return;
             }
-            running.execute(() -> {
-                try {
-                    chunks.clear();
-                    deadline = System.nanoTime() + 90_000_000_000L;
-                    VanillaVerifier.buildSurface(this, dimension, x, z, 64);
-                } catch (Exception error) {
-                    org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Surface preview stopped", error);
-                } finally { surfaceBusy.set(false);if(pauseSurface&&!mapBusy.get())park(); }
-            });
+            running.execute(() -> buildSurface(request));
+        }
+
+        private void buildSurface(SurfaceRequest request) {
+            try {
+                chunks.clear();
+                deadline = System.nanoTime() + 90_000_000_000L;
+                VanillaVerifier.buildSurface(this, request.dimension(), request.x(), request.z(), 64);
+            } catch (Exception error) {
+                org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Surface preview stopped", error);
+            } finally {
+                finishSurfaceWork();
+            }
+        }
+
+        private void finishSurfaceWork() {
+            surfaceBusy.set(false);
+            if (pauseSurface && !mapBusy.get()) park();
         }
         public boolean matches(SearchResult other, ParsedQuery conditions, SearchConfig options) {
             return !mapOnly && !joined && !cancelled && result.seed == other.seed && (result.centerX == other.centerX && result.centerZ == other.centerZ
@@ -512,17 +604,11 @@ public final class PreviewWorld {
                 return;
             }
             deadline = System.nanoTime() + 90_000_000_000L;
-            if (expanding != null) {
-                var center = expanding;
+            if (surfaceBusy.get()) {
+                var request = expanding;
                 expanding = null;
-                server.execute(() -> {
-                    try {
-                        chunks.clear();
-                        VanillaVerifier.buildSurface(this, center.dimension(), center.x(), center.z(), 64);
-                    }
-                    catch (Exception error) { org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Surface expansion stopped", error); }
-                    finally { surfaceBusy.set(false);if(pauseSurface&&!mapBusy.get())park(); }
-                });
+                if (request == null) finishSurfaceWork();
+                else server.execute(() -> buildSurface(request));
                 return;
             }
             if (mapOnly) {
@@ -565,20 +651,34 @@ public final class PreviewWorld {
         }
         public net.minecraft.world.level.chunk.ChunkAccess chunk(net.minecraft.server.level.ServerLevel level, int x, int z,
                 net.minecraft.world.level.chunk.status.ChunkStatus status) {
+            trackChunk(level, x, z, status);
+            var cache = level.getChunkSource();
+            return awaitChunk(cache, cache.getChunkFuture(x, z, status, true))
+                    .orElseThrow(() -> new IllegalStateException("Chunk generation failed"));
+        }
+
+        private void trackChunk(net.minecraft.server.level.ServerLevel level, int x, int z,
+                                net.minecraft.world.level.chunk.status.ChunkStatus status) {
             checkpoint();
             var key = new ChunkKey(level.dimension().identifier().toString(), x, z);
             if (!chunks.contains(key) && chunks.size() >= 128) throw new BudgetExceeded("128-chunk verification budget reached");
             chunks.add(key);
             if (verificationFullChunks != null
                     && status == net.minecraft.world.level.chunk.status.ChunkStatus.FULL) verificationFullChunks.add(key);
-            var cache = level.getChunkSource();
-            var future = cache.getChunkFuture(x, z, status, true);
+        }
+
+        private <T> T awaitChunk(net.minecraft.server.level.ServerChunkCache cache, CompletableFuture<T> future) {
+            return awaitChunk(cache, future, () -> false);
+        }
+
+        private <T> T awaitChunk(net.minecraft.server.level.ServerChunkCache cache, CompletableFuture<T> future, java.util.function.BooleanSupplier abort) {
             while (!future.isDone()) {
+                if (abort.getAsBoolean()) throw new CancellationException("Relief page cancelled");
                 checkpoint();
                 if (!cache.pollTask()) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
             }
             checkpoint();
-            return future.join().orElseThrow(() -> new IllegalStateException("Chunk generation failed"));
+            return future.join();
         }
 
         void surface(DimensionSpace dimension, SurfaceSnapshot snapshot) {
@@ -588,6 +688,10 @@ public final class PreviewWorld {
         }
 
         public void join() throws Exception {
+            join(error -> org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Could not open accepted world", error));
+        }
+
+        public void join(java.util.function.Consumer<Exception> onError) throws Exception {
             if (mapOnly || cancelled || joined || joinRequested || !summary.terminal() || summary.status() != VerificationSummary.Status.PASS) return;
             if(!parked||closing.get()||server!=null||surfaceBusy.get()||mapBusy.get()){
                 joinRequested=true;
@@ -600,8 +704,13 @@ public final class PreviewWorld {
                     while((!parked||closing.get()||server!=null)&&!cancelled&&System.nanoTime()<until)java.util.concurrent.locks.LockSupport.parkNanos(10_000_000);
                     Minecraft.getInstance().execute(()->{
                         joinRequested=false;
-                        if(cancelled||closing.get()||server!=null)return;
-                        try{join();}catch(Exception error){org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Could not open accepted world",error);}
+                        if (cancelled) return;
+                        if (!parked || closing.get() || server != null) {
+                            onError.accept(new java.util.concurrent.TimeoutException("Preview server did not release the world"));
+                            return;
+                        }
+                        try { join(onError); }
+                        catch (Exception error) { onError.accept(error); }
                     });
                 },"WyWF-World-Open");
                 wait.setDaemon(true);
@@ -656,7 +765,14 @@ public final class PreviewWorld {
                 while (booting == this) java.util.concurrent.locks.LockSupport.parkNanos(10_000_000);
                 IntegratedServer running = server;
                 try {
-                    if (running != null && !running.isStopped()) running.halt(true);
+                    if (running != null && !running.isStopped()) {
+                        if (cancelled) {
+                            // integratedServer.halt calls executeBlocking before signalling stop
+                            // run it on the server itself, and wait only on this cleanup thread
+                            running.execute(() -> running.halt(false));
+                            running.getRunningThread().join();
+                        } else running.halt(true);
+                    }
                     if (running == null) {
                         try {
                             if (stem != null) stem.close();

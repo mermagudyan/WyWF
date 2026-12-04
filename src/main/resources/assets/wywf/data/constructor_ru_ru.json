@@ -69,6 +69,7 @@
   "wywf.results.verify_passed": "Сервер подтвердил условия",
   "wywf.results.verify_failed": "Сервер: условия не выполнены",
   "wywf.results.verify_incomplete": "Сервер: проверка не завершена",
+  "wywf.results.create_failed": "Не удалось открыть выбранный мир. Подробности записаны в журнал игры.",
   "wywf.results.verify_error": "Сервер: ошибка проверки",
   "wywf.results.more": "Искать ещё",
   "wywf.results.details": "Подробнее",
@@ -477,5 +478,6 @@
   "wywf.constructor.preset.badlands_portal": "Портал в пустоши",
   "wywf.constructor.preset.camp_and_village": "Лагерь и деревня",
   "wywf.constructor.preset.nether_fortress": "Старт у адской крепости",
-  "wywf.constructor.preset.end_city": "Город Энда"
+  "wywf.constructor.preset.end_city": "Город Энда",
+  "wywf.constructor.restore_settings": "Сбросить настройки"
 }

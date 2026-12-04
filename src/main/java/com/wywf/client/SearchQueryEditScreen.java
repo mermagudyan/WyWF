@@ -30,10 +30,13 @@ final class SearchQueryEditScreen extends Screen {
         addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("search_again"),b->{
             var value=query.getValue();
             var parsed=new QueryParser(new KeywordDictionary(config.queryLanguage())).parse(value);
-            if(parsed.isEmpty())
+            if (parsed.error() != null || parsed.isEmpty()) {
+                Minecraft.getInstance().setScreenAndShow(new QuerySyntaxScreen(
+                        this, parsed, config.queryLanguage(), corrected -> startFresh(corrected,
+                                new QueryParser(new KeywordDictionary(config.queryLanguage())).parse(corrected))));
                 return;
-            creator.getUiState().setSeed(value);
-            Minecraft.getInstance().setScreenAndShow(new SearchScreen(creator,value,parsed,config).fresh());
+            }
+            startFresh(value, parsed);
         }).bounds(width/2-153,height-30,150,20).build());
         addRenderableWidget(DiyVanillaButton.builder(ResultTexts.label("back"),b->onClose()).bounds(width/2+3,height-30,150,20).build());
         setInitialFocus(query);
@@ -45,6 +48,11 @@ final class SearchQueryEditScreen extends Screen {
             g.text(font,line,(width-font.width(line))/2,row,0xFFD1DBD6);
             row+=font.lineHeight;
         }}
+    private void startFresh(String value, ParsedQuery parsed) {
+        creator.getUiState().setSeed(value);
+        Minecraft.getInstance().setScreenAndShow(new SearchScreen(creator, value, parsed, config).fresh());
+    }
+
     @Override public void onClose(){
         creator.getUiState().setSeed(query.getValue());
         Minecraft.getInstance().setScreenAndShow(creator);

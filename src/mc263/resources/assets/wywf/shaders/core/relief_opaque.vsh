@@ -12,7 +12,7 @@ layout(std140) uniform ReliefScene {
     vec4 Settings;
     vec4 Effects;
 };
-layout(location = 0) flat out vec3 Tint;
+layout(location = 0) out vec3 Tint;
 layout(location = 1) flat out int Material;
 layout(location = 2) out vec2 UV;
 layout(location = 3) flat out int Detail;
@@ -48,6 +48,7 @@ void main() {
     bool facing = direction == 0 || (direction == 1 && Angles.x < 0.0) || (direction == 2 && Angles.x > 0.0)
         || (direction == 3 && Angles.y < 0.0) || (direction == 4 && Angles.y > 0.0);
     bool plant = kind == 2 || kind == 3;
+    bool rim = kind == 4 || kind == 5;
     bool flatPlant = Terrain.w < 2.5 || abs(Angles.w) < .02;
     if (direction != 0 && abs(Angles.w) < 1e-6) facing = false;
     if ((!facing && kind != 1) || (kind == 3 && flatPlant)) {
@@ -63,7 +64,7 @@ void main() {
     if (kind == 1) {
         local = vec3(.5 + .4082483 * (local.x - local.y), (local.x + local.y + local.z) / 3.0,
             .5 + .23570226 * (2.0 * local.z - local.x - local.y));
-    } else if (kind >= 4) {
+    } else if (rim) {
         float RimHeight = float(Box.y & 0xFFFFFF);
         local = direction <= 2 ? vec3(0.0, Corner.x * RimHeight, Corner.y)
             : vec3(Corner.x, Corner.y * RimHeight, 0.0);
@@ -77,7 +78,7 @@ void main() {
             local = vec3(u, Corner.y, kind == 2 ? u : 1.0 - u);
             Detail = Terrain.w >= 8.0 ? 1 : 0;
         }
-    } else local = mix(bounds(Box.x), bounds(Box.y), local);
+    } else if (kind != 6) local = mix(bounds(Box.x), bounds(Box.y), local);
 
     bool xWall = direction == 1 || direction == 2;
     bool zWall = direction == 3 || direction == 4;
@@ -93,13 +94,18 @@ void main() {
         .5 - depth * Terrain.z, 1.0);
 
     Tint = rgb(Face.w);
-    if (kind >= 4) {
+    if (rim) {
         Tint = Fog.xyz;
     } else if (kind != 1) {
         if (Material == 254 && (Face.w & 0xFFFFFF) == 0) Tint = rgb(0x1B464E);
         if (Material == 253) {
             Tint = mix(Tint, rgb(0x181821), .83 * clamp((Angles.z - .38) / .35, 0.0, 1.0));
             Tint = light(Tint, direction, float(parameters >> 3u) / 31.0);
+        }
+        if (kind == 6) {
+            int corner = int(Corner.x) + 2 * int(Corner.y);
+            float opacity = float((Box.x >> (6 * corner)) & 63) / 63.0;
+            Tint = mix(Tint, rgb(0x181821), opacity);
         }
         if (Settings.y > 0.0) {
             float last = 2.0 * Terrain.x - 1.0;

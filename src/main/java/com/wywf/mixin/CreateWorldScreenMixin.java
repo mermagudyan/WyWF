@@ -7,6 +7,8 @@ import com.wywf.client.SearchScreen;
 import com.wywf.client.SearchAdviceScreen;
 import com.wywf.core.QueryAdvisor;
 import com.wywf.core.ParsedQuery;
+import com.wywf.core.KeywordDictionary;
+import com.wywf.core.QueryParser;
 import com.wywf.core.SearchConfig;
 import com.wywf.world.WorldCreator;
 import net.minecraft.client.Minecraft;
@@ -43,18 +45,19 @@ public abstract class CreateWorldScreenMixin {
         }
         if (seedText == null || seedText.isBlank()) return;
 
-        ParsedQuery query = WYWFClient.parser().parse(seedText);
+        SearchConfig config = WorldCreator.searchConfig(self, seedText);
+        KeywordDictionary dictionary = new KeywordDictionary(config.queryLanguage());
+        ParsedQuery query = new QueryParser(dictionary).parse(seedText);
         if (query.error() != null) {
             ci.cancel();
-            Minecraft.getInstance().setScreenAndShow(new com.wywf.client.QuerySyntaxScreen(self, query, WorldCreator.searchConfig(self, seedText)));
+            Minecraft.getInstance().setScreenAndShow(new com.wywf.client.QuerySyntaxScreen(self, query, config));
             return;
         }
         if (query.isEmpty()) {
             if (query.ignoredWords().isEmpty()) return;
-            Map<String, String> corrections = DidYouMeanScreen.findCorrections(query.ignoredWords());
+            Map<String, String> corrections = DidYouMeanScreen.findCorrections(query.ignoredWords(), dictionary);
             if (!corrections.isEmpty()) {
                 ci.cancel();
-                SearchConfig config = WorldCreator.searchConfig(self, seedText);
                 DidYouMeanScreen screen = new DidYouMeanScreen(
                         self, seedText, corrections, query, config);
                 Minecraft.getInstance().setScreenAndShow(screen);
@@ -64,10 +67,8 @@ public abstract class CreateWorldScreenMixin {
 
         ci.cancel();
 
-        SearchConfig config = WorldCreator.searchConfig(self, seedText);
-
         if (!query.ignoredWords().isEmpty()) {
-            Map<String, String> corrections = DidYouMeanScreen.findCorrections(query.ignoredWords());
+            Map<String, String> corrections = DidYouMeanScreen.findCorrections(query.ignoredWords(), dictionary);
             if (!corrections.isEmpty()) {
                 DidYouMeanScreen screen = new DidYouMeanScreen(
                         self, seedText, corrections, query, config);

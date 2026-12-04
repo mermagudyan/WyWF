@@ -17,7 +17,6 @@ public final class SearchAdviceScreen extends Screen {
     private final ParsedQuery query;
     private final SearchConfig config;
     private final QueryAdvisor.Report report;
-    private final Component heading = MenuAccent.heading(title.getString());
     private String measured="";
     private int page;
     private final BlockMenuSkin skin = BlockMenuSkin.random();
@@ -98,7 +97,7 @@ public final class SearchAdviceScreen extends Screen {
 
     @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
         BlockMenuSkin.panel(g, skin, 8, 4, width - 16, height - 8, 0xFF9FBF91, 0xFFD9BA86);
-        g.centeredText(font, heading, width / 2, 10, 0xFFFFFFFF);
+        g.centeredText(font, MenuAccent.heading(title.getString()), width / 2, 10, 0xFFFFFFFF);
         int y = 27;
         for (var line : font.split(header(), width - 24)) {
             g.centeredText(font, line, width / 2, y, 0xFFE5CD94);

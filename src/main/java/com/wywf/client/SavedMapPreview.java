@@ -156,7 +156,7 @@ final class SavedMapPreview implements WorldMapSource {
                                                                   java.util.function.Consumer<List<ReliefTile>> partial) {
         var answer = new CompletableFuture<List<ReliefTile>>();
         var biomes = savedBiomes();
-        var read = MapBackground.io(() -> SavedSurfaceReader.reliefPage(directory, result().seed, request, biomes));
+        var read = MapBackground.io(() -> SavedSurfaceReader.reliefPage(directory, result().seed, request, biomes, alreadyShown));
         answer.whenComplete((tiles, error) -> { if (answer.isCancelled()) read.cancel(false); });
         read.whenComplete((saved, error) -> {
                     if (answer.isCancelled()) return;
@@ -303,9 +303,17 @@ final class SavedMapPreview implements WorldMapSource {
         return true;
     }
     public boolean saved(){return true;}
+    @Override public void prepareRelief() {
+        cancelPendingSurface();
+        if (preview != null) preview.prepareRelief();
+    }
     public void pauseSurface(){
+        cancelPendingSurface();
+        if (preview != null) preview.pauseSurface();
+    }
+
+    private void cancelPendingSurface() {
         pendingSurface = null;
         if (diskRead != null) { diskRead.cancel(false); diskRead = null; }
-        if (preview != null) preview.pauseSurface();
     }
 }

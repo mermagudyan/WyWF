@@ -105,12 +105,17 @@ public final class SavedSurfaceReader {
     }
 
     public static List<ReliefTile> reliefPage(Path world, long seed, ReliefRequest request, HolderGetter<Biome> biomes) {
+        return reliefPage(world, seed, request, biomes, java.util.Set.of());
+    }
+
+    public static List<ReliefTile> reliefPage(Path world, long seed, ReliefRequest request, HolderGetter<Biome> biomes,
+                                            java.util.Set<Long> alreadyShown) {
         if (biomes == null && hasDatapacks(world)) return List.of();
         var reader = new SavedSurfaceReader(world, request.dimension(), biomes);
         var result = new ArrayList<ReliefTile>();
         var manager = new BiomeManager(reader::noiseBiome, BiomeManager.obfuscateSeed(seed));
-        for (int dz = 0; dz < ReliefBlocks.SIZE; dz += 16) for (int dx = 0; dx < ReliefBlocks.SIZE; dx += 16) {
-            int x = request.x() + dx, z = request.z() + dz;
+        for (var tileOrigin : request.missingByDistance(alreadyShown)) {
+            int x = tileOrigin.x(), z = tileOrigin.z();
             var chunk = reader.chunk(x >> 4, z >> 4);
             if (chunk != null) {
                 int bottom = chunk.minSection * 16;

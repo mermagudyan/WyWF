@@ -1,7 +1,6 @@
 package com.wywf.client;
 
 import dev.diylib.client.ui.DiyVanillaButton;
-import com.wywf.WYWFClient;
 import com.wywf.core.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -15,20 +14,22 @@ public final class QuerySyntaxScreen extends Screen {
     private final ParsedQuery query;
     private final String suggestion;
     public QuerySyntaxScreen(CreateWorldScreen parent, ParsedQuery query, SearchConfig config) {
-        this(parent, query, corrected -> {
+        this(parent, query, config.queryLanguage(), corrected -> {
             parent.getUiState().setSeed(corrected);
-            new SearchScreen(parent, corrected, WYWFClient.parser().parse(corrected), config).open();
+            new SearchScreen(parent, corrected, new QueryParser(new KeywordDictionary(config.queryLanguage())).parse(corrected), config).open();
         });
     }
-    public QuerySyntaxScreen(Screen parent, ParsedQuery query, java.util.function.Consumer<String> accept) {
+    public QuerySyntaxScreen(Screen parent, ParsedQuery query, KeywordDictionary.Lang language,
+                             java.util.function.Consumer<String> accept) {
         super(MapTexts.label("query_error"));
         this.parent = parent;
         this.query = query;
         this.accept = accept;
-        suggestion = QueryRepairs.suggest(query, WYWFClient.parser(), WYWFClient.dictionary());
+        var dictionary = new KeywordDictionary(language);
+        suggestion = QueryRepairs.suggest(query, new QueryParser(dictionary), dictionary);
     }
     @Override protected void init() {
-        if (suggestion != null && WYWFClient.parser().parse(suggestion).error() == null) {
+        if (suggestion != null) {
             addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("use_suggestion"), b -> {
                 accept.accept(suggestion);
             }).bounds(width / 2 - 120, height - 58, 240, 20).build());

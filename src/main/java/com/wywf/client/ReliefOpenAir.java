@@ -1,6 +1,7 @@
 package com.wywf.client;
 
 import com.wywf.verify.ReliefTile;
+import it.unimi.dsi.fastutil.ints.Int2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayFIFOQueue;
 
 import java.util.Arrays;
@@ -9,7 +10,13 @@ import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
 final class ReliefOpenAir {
-    record Exposure(long[] shallow, BitSet deep, int depthStride) {
+    static final int CAVE_FOG_DISTANCE = 8;
+
+    record Exposure(long[] shallow, BitSet deep, int depthStride, Int2ByteOpenHashMap caveDistances) {
+        Exposure(long[] shallow, BitSet deep, int depthStride) {
+            this(shallow, deep, depthStride, new Int2ByteOpenHashMap());
+        }
+
         void markChanges(Exposure prior, boolean[] dirty, int side) {
             if (depthStride != prior.depthStride) {
                 Arrays.fill(dirty, true);
@@ -18,6 +25,14 @@ final class ReliefOpenAir {
             int tileSide = side / 16;
             for (int cell = 0; cell < shallow.length; cell++) {
                 if (shallow[cell] != prior.shallow[cell]) markColumn(dirty, side, tileSide, cell);
+            }
+            for (var entry : caveDistances.int2ByteEntrySet()) {
+                if (prior.caveDistances.get(entry.getIntKey()) != entry.getByteValue())
+                    markColumn(dirty, side, tileSide, entry.getIntKey() / depthStride);
+            }
+            for (var entry : prior.caveDistances.int2ByteEntrySet()) {
+                if (!caveDistances.containsKey(entry.getIntKey()))
+                    markColumn(dirty, side, tileSide, entry.getIntKey() / depthStride);
             }
             if (deep.isEmpty() && prior.deep.isEmpty()) return;
             var differences = (BitSet) deep.clone();
@@ -32,17 +47,16 @@ final class ReliefOpenAir {
 
         private static void markColumn(boolean[] dirty, int side, int tileSide, int cell) {
             int x = cell % side, z = cell / side;
-            int chunk = (z >> 4) * tileSide + (x >> 4);
-            dirty[chunk] = true;
-            if ((x & 15) == 0 && x > 0) dirty[chunk - 1] = true;
-            if ((x & 15) == 15 && x + 1 < side) dirty[chunk + 1] = true;
-            if ((z & 15) == 0 && z > 0) dirty[chunk - tileSide] = true;
-            if ((z & 15) == 15 && z + 1 < side) dirty[chunk + tileSide] = true;
+            // a corner can read neighboring air across two blocks and a diagonal chunk boundary
+            for (int cz = Math.max(0, z - 2) >> 4; cz <= Math.min(side - 1, z + 2) >> 4; cz++) {
+                for (int cx = Math.max(0, x - 2) >> 4; cx <= Math.min(side - 1, x + 2) >> 4; cx++)
+                    dirty[cz * tileSide + cx] = true;
+            }
         }
     }
 
     Exposure exposure() {
-        return new Exposure(connected, deepConnected, depthStride);
+        return new Exposure(connected, deepConnected, depthStride, caveDistances);
     }
 
     private final ReliefTile[] tiles;
@@ -51,6 +65,7 @@ final class ReliefOpenAir {
     private final long[] air;
     private final long[] connected;
     private final BitSet deepConnected = new BitSet();
+    private final Int2ByteOpenHashMap caveDistances = new Int2ByteOpenHashMap();
 
     ReliefOpenAir(ReliefTile[] tiles, int tileSide, BooleanSupplier cancelled) {
         this.tiles = tiles;
@@ -104,17 +119,59 @@ final class ReliefOpenAir {
             }
         }
         int count = 0;
-        while (!pending.isEmpty()) {
-            if ((count++ & 4095) == 0 && cancelled.getAsBoolean()) throw new CancellationException();
-            int entry = pending.dequeueInt(), cell = entry / depthStride, offset = entry % depthStride;
-            int y = heights[cell] - offset, x = cell % side, z = cell / side;
-            add(pending, cell, offset - 1);
-            add(pending, cell, offset + 1);
-            if (x > 0) addAt(pending, cell - 1, y);
-            if (x + 1 < side) addAt(pending, cell + 1, y);
-            if (z > 0) addAt(pending, cell - side, y);
-            if (z + 1 < side) addAt(pending, cell + side, y);
+        // each breadth-first frontier is one more block from an exterior opening
+        for (int distance = 0; distance <= CAVE_FOG_DISTANCE && !pending.isEmpty(); distance++) {
+            int frontier = pending.size();
+            for (int i = 0; i < frontier; i++) {
+                if ((count++ & 4095) == 0 && cancelled.getAsBoolean()) throw new CancellationException();
+                int entry = pending.dequeueInt(), cell = entry / depthStride, offset = entry % depthStride;
+                int y = heights[cell] - offset, x = cell % side, z = cell / side;
+                if (distance != 0 && y < tileAt(x, z).ground()[column(x, z)])
+                    caveDistances.put(entry, (byte) distance);
+                if (distance == CAVE_FOG_DISTANCE) continue;
+                add(pending, cell, offset - 1);
+                add(pending, cell, offset + 1);
+                if (x > 0) addAt(pending, cell - 1, y);
+                if (x + 1 < side) addAt(pending, cell + 1, y);
+                if (z > 0) addAt(pending, cell - side, y);
+                if (z + 1 < side) addAt(pending, cell + side, y);
+            }
         }
+    }
+
+    int caveDistance(int x, int y, int z) {
+        int cell = z * side + x;
+        if (heights[cell] == Integer.MAX_VALUE) return 0;
+        int offset = heights[cell] - y;
+        return offset < 0 || offset >= depthStride ? 0 : caveDistances.get(cell * depthStride + offset);
+    }
+
+    int fogCorners(int x, int y, int z, int face) {
+        if (!contains(x, y, z)) return 0;
+        boolean vertical = face != ReliefMesh.TOP && face != ReliefMesh.BOTTOM;
+        boolean xWall = face == ReliefMesh.WEST || face == ReliefMesh.EAST;
+        int packed = 0;
+        for (int corner = 0; corner < 4; corner++) {
+            int du = (corner & 1) == 0 ? -1 : 1;
+            int dv = (corner & 2) == 0 ? -1 : 1;
+            int sum = 0, count = 0;
+            for (int u = 0; u <= 1; u++) for (int v = 0; v <= 1; v++) {
+                int px = x + (xWall ? 0 : du * u);
+                int py = y + (xWall ? du * u : vertical ? dv * v : 0);
+                int pz = z + (vertical && !xWall ? 0 : dv * v);
+                if (px < 0 || px >= side || pz < 0 || pz >= side || !contains(px, py, pz)) continue;
+                sum += caveDistance(px, py, pz);
+                count++;
+            }
+            int opacity = Math.round(63 * fogAmount((float)sum / count));
+            packed |= opacity << (corner * 6);
+        }
+        return packed;
+    }
+
+    static float fogAmount(float distance) {
+        float depth = Math.min(1, distance / CAVE_FOG_DISTANCE);
+        return depth * depth * (3 - 2 * depth);
     }
 
     boolean contains(int x, int y, int z) {

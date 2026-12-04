@@ -10,7 +10,7 @@ layout(std140) uniform ReliefScene {
     vec4 Effects;
 };
 uniform sampler2D EyePattern;
-layout(location = 0) flat in vec3 Tint;
+layout(location = 0) in vec3 Tint;
 layout(location = 1) flat in int Material;
 layout(location = 5) flat in float Haze;
 layout(location = 0) out vec4 fragColor;

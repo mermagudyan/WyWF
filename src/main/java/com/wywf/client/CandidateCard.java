@@ -52,7 +52,9 @@ final class CandidateCard extends AbstractWidget {
         this.query = query;
         this.config = config;
         this.verification = verification;
-        map = new BiomeMapCanvas(result,32,null,new com.wywf.map.StructureLayers(result),scope);
+        var structures = new com.wywf.map.StructureLayers(result);
+        if (verification != null) verification.anchors().forEach(structures::matched);
+        map = new BiomeMapCanvas(result, 32, null, structures, scope);
         map.bounds(x + width - 86, y + 6, 80, Math.max(24, height - 12));
         ready = PreviewWorld.find(result, query, config) != null;
         lines = new java.util.ArrayList<>(List.of(ResultTexts.text("seed", result.seed), statusText(),
@@ -81,6 +83,10 @@ final class CandidateCard extends AbstractWidget {
             updateText();
         }
     }
+    private boolean hasVerifiedStatus() {
+        return ready || verification != null && verification.status() == VerificationSummary.Status.PASS;
+    }
+
     private String statusText() {
         return ready ? MapTexts.text("candidate_ready") : CandidateVerificationScreen.statusText(verification);
     }
@@ -136,7 +142,12 @@ final class CandidateCard extends AbstractWidget {
                 break;
             int color = i == 1
                     ? 0xFFE7C67C : i == 0 ? 0xFFFFFFFF : 0xFFD4DFE4;
-            g.text(font, visibleLines[i], getX() + 9, y, color);
+            if (i == 1 && highlightSelection && hasVerifiedStatus()) {
+                g.text(font, MenuAccent.versionText(visibleLines[i], readyPalette.first(), readyPalette.last()),
+                        getX() + 9, y, 0xFFFFFFFF);
+            } else {
+                g.text(font, visibleLines[i], getX() + 9, y, color);
+            }
         }
     }
 
@@ -145,7 +156,7 @@ final class CandidateCard extends AbstractWidget {
         if (width < 4 || height < 4) return;
         int topLeft, topRight, bottomLeft, bottomRight;
         int transition = 0;
-        boolean showReadyGradient = ready && highlightSelection;
+        boolean showReadyGradient = highlightSelection && hasVerifiedStatus();
         if (showReadyGradient) {
             long millis = now / 1_000_000L;
             transition = Math.round(width * MenuColors.readyFrameCenter(millis));

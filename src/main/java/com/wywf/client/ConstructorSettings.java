@@ -13,7 +13,7 @@ import java.util.*;
 import java.util.function.*;
 
 final class ConstructorSettings {
-    private record Row(java.util.List<net.minecraft.util.FormattedCharSequence> lines, AbstractWidget widget, int offset, int height) {}
+    private record Row(java.util.List<net.minecraft.util.FormattedCharSequence> lines, AbstractWidget widget, int offset, int height, String heading) {}
     private final List<Row> rows = new ArrayList<>();
     private final SearchConfig config;
     private final net.minecraft.client.gui.Font font;
@@ -101,8 +101,7 @@ final class ConstructorSettings {
         return ConfigTranslations.tr("wywf.config."+suffix);
     }
     private void category(String key) {
-        var heading = MenuAccent.heading(text(key)).copy().withStyle(ChatFormatting.BOLD);
-        rows.add(new Row(font.split(heading, width - 8), null, total, 27));
+        rows.add(new Row(List.of(), null, total, 27, text(key)));
         total += 27;
     }
     private void add(String key,AbstractWidget widget,int height) {
@@ -110,7 +109,7 @@ final class ConstructorSettings {
         widget.setTooltip(Tooltip.create(Component.literal(help.equals("wywf.config."+key+".desc") ? text(key) : help)));
         var lines = font.split(Component.literal(text(key)), width - 8);
         height += Math.max(0, lines.size() - 1) * font.lineHeight;
-        rows.add(new Row(lines, widget, total, height));
+        rows.add(new Row(lines, widget, total, height, null));
         total+=height;
     }
     private void changed() {
@@ -270,7 +269,9 @@ final class ConstructorSettings {
             int ry=y+row.offset-scroll;
             if(ry+row.height<=y||ry>=bottom)continue;
             int lineY=ry+2;
-            for(var line:row.lines()){
+            var lines = row.heading() == null ? row.lines() : font.split(
+                    MenuAccent.heading(row.heading()).copy().withStyle(ChatFormatting.BOLD), width - 8);
+            for(var line:lines){
                 if (row.widget == null)
                     g.centeredText(font, line, x + width / 2, lineY + 4, 0xFFFFFFFF);
                 else

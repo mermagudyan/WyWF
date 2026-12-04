@@ -198,6 +198,9 @@ public final class CandidateReviewScreen extends Screen {
             if (PreviewWorld.active() != null) return;
             try {
                 unverifiedPreview = PreviewWorld.beginMap(parent, pendingMap, query, config, this);
+                var previous = review.verification(pendingMap);
+                if (previous != null && previous.status() == VerificationSummary.Status.PASS)
+                    unverifiedPreview.anchors.addAll(previous.anchors());
             } catch (Exception error) {
                 WYWFClient.LOGGER.warn("Could not start candidate map preview", error);
                 showMapError(error.getMessage());
@@ -212,6 +215,14 @@ public final class CandidateReviewScreen extends Screen {
             unverifiedMap = new SurfaceMapScreen(this, unverifiedPreview);
             openMap(unverifiedMap);
         }
+    }
+
+    private void showCreateError(Exception error) {
+        WYWFClient.LOGGER.warn("Could not open selected world", error);
+        var client = Minecraft.getInstance();
+        if (ClientPlatform.screen(client) != this) return;
+        client.setScreenAndShow(new AlertScreen(() -> client.setScreenAndShow(this), ResultTexts.label("create"),
+                ResultTexts.label("create_failed")));
     }
 
     private void showMapError(String message) {
@@ -334,9 +345,9 @@ public final class CandidateReviewScreen extends Screen {
                         }, MapTexts.label("offline_create"), warning));
                 return;
             }
-            try { saved.join();releaseMaps(); }
+            try { saved.join(this::showCreateError); releaseMaps(); }
             catch (Exception error) {
-                if (WyWFDebug.ENABLED) org.slf4j.LoggerFactory.getLogger("wywf-search").warn("Could not open selected world", error);
+                showCreateError(error);
             }
         });
     }
@@ -374,7 +385,9 @@ public final class CandidateReviewScreen extends Screen {
             g.centeredText(font, contextLines.getFirst(), width / 2, 23, 0xFFD5DEE3);
         if (contextLines.size() > 1)
             g.centeredText(font, contextLines.get(1), width / 2, 33, 0xFFD5DEE3);
-        g.centeredText(font, MenuAccent.versionText(font.plainSubstrByWidth(reviewStatus, width - 24), 0xFFE1C790, 0xFFF5DEAA),
+        var statusPalette = MenuAccent.readyFramePalette();
+        var statusLine = font.plainSubstrByWidth(reviewStatus, width - 24);
+        g.centeredText(font, MenuAccent.text(statusLine, statusPalette.first(), statusPalette.last()),
                 width / 2, 44, 0xFFFFFFFF);
         if (review.candidates().isEmpty())
             centered(g, ResultTexts.text("empty"), 92, 0xFFD5DEE3);

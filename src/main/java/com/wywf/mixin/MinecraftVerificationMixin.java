@@ -38,6 +38,9 @@ public abstract class MinecraftVerificationMixin {
         if (PreviewScreenGuard.loading) ci.cancel();
     }
 
-    @Inject(method = "close", at = @At("HEAD"))
+    @Inject(method = "stop", at = @At("HEAD"))
     private void wywf_stopVerification(CallbackInfo ci) { PreviewWorld.shutdown(); }
+
+    @Inject(method = "close", at = @At("HEAD"))
+    private void wywf_finishVerification(CallbackInfo ci) { PreviewWorld.shutdownBeforeClientClose(); }
 }

@@ -27,6 +27,7 @@ public final class ReliefShapes {
     private static final Geometry EMPTY = new Geometry(0, List.of());
     private static final ConcurrentHashMap<Swatch, Integer> PACKED = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Integer, Geometry> GEOMETRY = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Geometry, Integer> IDS = new ConcurrentHashMap<>();
     private static final AtomicInteger NEXT_ID = new AtomicInteger();
 
     private ReliefShapes() {}
@@ -41,10 +42,17 @@ public final class ReliefShapes {
         var geometry = geometry(swatch.state, swatch.color);
         if (geometry == CUBE) return swatch.color;
         if (geometry == EMPTY) return 0;
-        int id = NEXT_ID.incrementAndGet();
-        GEOMETRY.put(id, geometry);
+        int id = restore(geometry);
         boolean eye = swatch.state.is(Blocks.END_PORTAL_FRAME) && swatch.state.getValue(EndPortalFrameBlock.HAS_EYE);
         return (eye ? ReliefTile.END_PORTAL_EYE : ReliefTile.SHAPED_BLOCK) | id;
+    }
+
+    static int restore(Geometry geometry) {
+        return IDS.computeIfAbsent(geometry, value -> {
+            int id = NEXT_ID.incrementAndGet();
+            GEOMETRY.put(id, value);
+            return id;
+        });
     }
 
     public static Geometry get(int value) {

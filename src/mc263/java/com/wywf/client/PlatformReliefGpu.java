@@ -128,7 +128,10 @@ final class PlatformReliefGpu implements ReliefGpu {
         var rimPipeline = RenderSystem.getCompiledPipelineNullable(RIM);
         if (solidPipeline == null || overlayPipeline == null || rimPipeline == null) return false;
         if (requested != mesh || this.slice != slice) {
-            discardMesh();
+            clearSelection();
+            rim.close();
+            if (ice != null) ice.close();
+            ice = null;
             this.slice = slice;
             requested = mesh;
             preparation = MapBackground.cpuResult(() -> ReliefGpuGeometry.prepare(mesh, dimension, slice,
@@ -327,8 +330,8 @@ final class PlatformReliefGpu implements ReliefGpu {
             else if (emptyIce == null) emptyIce = uploadInts(encoder, "WyWF empty ice map", GpuFormat.R32_SINT, 1, new int[]{0});
         }
         encoder.submit();
-        for (int direction = 0; direction < terrain.length; direction++) terrain[direction].initialize(plan.terrain()[direction]);
-        overlays.initialize(plan.overlays());
+        for (int direction = 0; direction < terrain.length; direction++) terrain[direction].updateTerrain(plan.terrain()[direction]);
+        overlays.updateTerrain(plan.overlays());
         rim.initialize(plan.rim());
     }
 
@@ -357,8 +360,8 @@ final class PlatformReliefGpu implements ReliefGpu {
     }
 
     @Override public boolean uploading() {
-        if (preparation != null || overlays.data != null || rim.data != null) return true;
-        for (var batch : terrain) if (batch.data != null) return true;
+        if (preparation != null || overlays.pending() || rim.pending()) return true;
+        for (var batch : terrain) if (batch.pending()) return true;
         return false;
     }
 
@@ -435,7 +438,42 @@ final class PlatformReliefGpu implements ReliefGpu {
     }
 
     private static final class Batch {
-        private int[] data, offsets;
+        private int[] data, offsets, uploadedWords;
+        private Batch[] sections;
+        private int sectionChunks;
+
+        void updateTerrain(ReliefGpuGeometry.Part part) {
+            var sourceOffsets = part.offsets();
+            if (sourceOffsets == null) {
+                close();
+                initialize(part);
+                return;
+            }
+            int chunks = sourceOffsets.length - 1;
+            int length = (chunks + ReliefGpuSections.CHUNKS_PER_BUFFER - 1) / ReliefGpuSections.CHUNKS_PER_BUFFER;
+            if (sections == null || sectionChunks != chunks) {
+                close();
+                sections = new Batch[length];
+                sectionChunks = chunks;
+                java.util.Arrays.setAll(sections, index -> new Batch());
+            }
+            count = part.count();
+            ReliefGpuSections.update(part, sections, batch -> batch.uploadedWords, (batch, replacement) -> {
+                batch.close();
+                if (replacement != null) {
+                    batch.initialize(replacement);
+                    batch.uploadedWords = replacement.data();
+                }
+            });
+        }
+
+        boolean pending() {
+            if (sections != null) {
+                for (var batch : sections) if (batch.pending()) return true;
+            }
+            return data != null;
+        }
+
         private int count, uploaded;
         private GpuBuffer instances;
 
@@ -449,6 +487,14 @@ final class PlatformReliefGpu implements ReliefGpu {
         }
 
         int upload(CommandEncoder encoder, ByteBuffer staging, int budget) {
+            if (sections != null) {
+                int written = 0;
+                for (var batch : sections) {
+                    if (written == budget) break;
+                    written += batch.upload(encoder, staging, budget - written);
+                }
+                return written;
+            }
             if (data == null || budget <= 0) return 0;
             int written = Math.min(budget, count - uploaded);
             staging.clear();
@@ -461,6 +507,13 @@ final class PlatformReliefGpu implements ReliefGpu {
         }
 
         void draw(RenderPass pass, boolean[] visible) {
+            if (sections != null) {
+                for (int index = 0; index < sections.length; index++)
+                    sections[index].draw(pass, visible, index * ReliefGpuSections.CHUNKS_PER_BUFFER);
+            } else draw(pass, visible, 0);
+        }
+
+        private void draw(RenderPass pass, boolean[] visible, int baseChunk) {
             if (count == 0) return;
             pass.setVertexBuffer(1, instances.slice());
             if (offsets == null || visible == null) {
@@ -468,8 +521,8 @@ final class PlatformReliefGpu implements ReliefGpu {
                 return;
             }
             int from = 0;
-            for (int chunk = 0; chunk < visible.length; chunk++) {
-                if (visible[chunk] || offsets[chunk] == offsets[chunk + 1]) continue;
+            for (int chunk = 0; chunk < offsets.length - 1; chunk++) {
+                if (visible[baseChunk + chunk] || offsets[chunk] == offsets[chunk + 1]) continue;
                 if (offsets[chunk] > from) pass.draw(4, offsets[chunk] - from, 0, from);
                 from = offsets[chunk + 1];
             }
@@ -477,6 +530,11 @@ final class PlatformReliefGpu implements ReliefGpu {
         }
 
         void close() {
+            if (sections != null) {
+                for (var part : sections) part.close();
+                sections = null;
+            }
+            uploadedWords = null;
             if (instances != null) instances.close();
             instances = null;
             data = offsets = null;

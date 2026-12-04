@@ -5,6 +5,7 @@ import com.wywf.core.*;
 import com.wywf.verify.LootCatalog;
 import dev.diylib.animation.RetargetableValue;
 import dev.diylib.api.Scrollbar;
+import dev.diylib.client.ui.DiySubmenuTransition;
 import dev.diylib.client.ui.DiyTileLayout;
 import dev.diylib.client.ui.DiyUiLayers.Area;
 import net.minecraft.client.Minecraft;
@@ -32,9 +33,7 @@ final class TargetEditor {
     private static final int MARGIN = 6, ANCHOR_GAP = 5, PAD = 5, ROW = 16, CARD = 30, CARD_GAP = 3;
     private static final int BACKGROUND = 0xFF202020, EDGE = 0xFF555555, TEXT = 0xFFF4F4F4;
     private static final int[] CARD_COLORS = {0xFF29312D, 0xFF302B28, 0xFF292D35, 0xFF322B31, 0xFF303127, 0xFF283236};
-    private static final long ANIMATION = 165_000_000L;
     private static final long CARD_MOTION = 190_000_000L;
-    private static final long REVEAL_ON_LAYOUT = Long.MIN_VALUE;
 
     private enum Section { MODIFIER, TAGS, LOOT, CONTAINER, ITEMS, CARDS }
     private record Value(int minimum, int maximum, Modifier countMode, int quantity, LootConstraint loot,
@@ -63,9 +62,13 @@ final class TargetEditor {
         }
         ScreenRectangle screenRect() { return new ScreenRectangle(x, y, w, h); }
     }
-    private record Row(Component label, int offset, int labelColor, AbstractWidget control, int controlX, int controlY) {}
+    private record Row(Component label, int offset, int labelColor, AbstractWidget control, int controlX, int controlY, boolean heading) {
+        Row(Component label, int offset, int labelColor, AbstractWidget control, int controlX, int controlY) {
+            this(label, offset, labelColor, control, controlX, controlY, false);
+        }
+        Component displayLabel() { return heading ? MenuAccent.heading(label.getString()) : label; }
+    }
     private record LootChoice(String id, String name, String search) {}
-    private record BranchMotion(RetargetableValue direction, RetargetableValue opening) {}
     private record Card(String label, net.minecraft.world.item.Item icon, EditBox count, MenuRow remove,
                         RetargetableValue slide, RetargetableValue shade) {}
 
@@ -79,9 +82,10 @@ final class TargetEditor {
     private final Map<String, List<LootChoice>> cachedItems = new HashMap<>();
     private final Map<String, LootInput> items = new LinkedHashMap<>();
     private final List<String> containers;
-    private final EnumMap<Section, Long> transitions = new EnumMap<>(Section.class);
+    private final EnumMap<Section, DiySubmenuTransition> submenuMotion = new EnumMap<>(Section.class);
+    private final EnumMap<Section, Pane> closingPanes = new EnumMap<>(Section.class);
     private final EnumMap<Section, MenuRow> triggers = new EnumMap<>(Section.class);
-    private final EnumMap<Section, BranchMotion> branchMotions = new EnumMap<>(Section.class);
+    private final EnumMap<Section, DiySubmenuTransition.Chevron> branchMotions = new EnumMap<>(Section.class);
     private final List<Pane> panes = new ArrayList<>();
     private final List<Card> cards = new ArrayList<>();
     private final int anchorX, anchorY;
@@ -151,6 +155,7 @@ final class TargetEditor {
     private void rebuild() {
         if (screenWidth == 0) return;
         var oldFocus = focused;
+        var previousPanes = List.copyOf(panes);
         int savedScroll = panes.isEmpty() ? 0 : panes.getFirst().scroll;
         setFocus(null);
         capture = null;
@@ -204,7 +209,6 @@ final class TargetEditor {
                     itemOpen = false;
                     cardsHidden = false;
                     choice = null;
-                    transitions.put(Section.LOOT, REVEAL_ON_LAYOUT);
                     rebuild();
                 });
                 if (lootEnabled) main.branch(MapTexts.text("loot_settings"), "", Section.LOOT, this::toggleLoot);
@@ -230,7 +234,6 @@ final class TargetEditor {
         if (choice == Section.MODIFIER) picker(main, Section.MODIFIER, MapTexts.text("marker_modifier"),
                 modes.stream().map(this::modifierName).toList(), modes.indexOf(countMode), index -> {
                     countMode = modes.get(index);
-                    if (countMode != null) minimum = "0";
                     if (countMode == Modifier.SOME && quantity.equals("1")) quantity = "2";
                     if (!supportsLoot()) lootEnabled = lootOpen = itemOpen = false;
                     closeChoice();
@@ -244,6 +247,12 @@ final class TargetEditor {
             });
         }
         if (showLoot) buildLoot(main);
+        long now = System.nanoTime();
+        for (var previous : previousPanes) {
+            if (previous.section == null || panes.stream().anyMatch(pane -> pane.section == previous.section)) continue;
+            previous.transition.open(false, now);
+            closingPanes.put(previous.section, previous);
+        }
         if (oldFocus == filterBox && filterBox != null && itemOpen && choice == null) setFocus(filterBox);
         validate();
     }
@@ -254,15 +263,12 @@ final class TargetEditor {
     }
 
     private void toggleChoice(Section section) {
-        if (choice != null) transitions.put(choice, System.nanoTime());
         choice = choice == section ? null : section;
-        if (choice != null) transitions.put(choice, System.nanoTime());
         if (section == Section.CONTAINER) itemOpen = false;
         rebuild();
     }
 
     private void closeChoice() {
-        if (choice != null) transitions.put(choice, System.nanoTime());
         choice = null;
         rebuild();
     }
@@ -271,7 +277,6 @@ final class TargetEditor {
         lootOpen = !lootOpen;
         itemOpen = false;
         choice = null;
-        transitions.put(Section.LOOT, REVEAL_ON_LAYOUT);
         rebuild();
     }
 
@@ -282,7 +287,7 @@ final class TargetEditor {
             int index = i;
             pane.row((i == selected && !labels.get(i).startsWith("✓") ? "✓ " : "") + labels.get(i), () -> pick.accept(index));
         }
-        pane.attach(parent, section, 156, false);
+        pane.attach(parent, section, 156);
     }
 
     private void buildLoot(Pane parent) {
@@ -299,11 +304,10 @@ final class TargetEditor {
         choose.active = items.size() < 16 || itemOpen;
         if (!items.isEmpty()) pane.branch(MapTexts.text("loot_selected_cards", items.size()), "", Section.CARDS, () -> {
             cardsHidden = !cardsHidden;
-            transitions.put(Section.CARDS, System.nanoTime());
             rebuild();
         });
         if (!choices().complete()) pane.wrapped(MapTexts.text("loot_incomplete"));
-        pane.attach(parent, Section.LOOT, 170, true);
+        pane.attach(parent, Section.LOOT, 170);
 
         Pane cardAnchor = pane;
         if (choice == Section.CONTAINER) picker(pane, Section.CONTAINER, MapTexts.text("loot_container"),
@@ -320,8 +324,6 @@ final class TargetEditor {
     private void toggleItems() {
         itemOpen = !itemOpen;
         choice = null;
-        if (itemOpen) transitions.put(Section.ITEMS, REVEAL_ON_LAYOUT);
-        else transitions.remove(Section.ITEMS);
         if (itemOpen && filterBox == null) {
             filterBox = box(filter, 100, value -> {
                 filter = value;
@@ -354,7 +356,7 @@ final class TargetEditor {
             rebuild();
         });
         int preferredHeight = Math.min(172, Math.max(1, matches.size()) * ROW + pane.fixedHeight());
-        pane.attach(parent, Section.ITEMS, 172, preferredHeight, true);
+        pane.attach(parent, Section.ITEMS, 172, preferredHeight);
         return pane;
     }
 
@@ -533,7 +535,7 @@ final class TargetEditor {
     private int clampX(int x, int width) { return Math.clamp(x, MARGIN, Math.max(MARGIN, screenWidth - MARGIN - width)); }
 
     private int sideX(Rect parent, int width, int preferred) {
-        int right = parent.right() + 2, left = parent.x() - width - 2;
+        int right = parent.right() + 1, left = parent.x() - width - 1;
         boolean fitsRight = right + width <= screenWidth - MARGIN, fitsLeft = left >= MARGIN;
         if (preferred > 0 && fitsRight || !fitsLeft && fitsRight) return right;
         if (fitsLeft) return left;
@@ -559,11 +561,10 @@ final class TargetEditor {
     private void drawBranch(GuiGraphicsExtractor graphics, Section section, int x, int y,
                             int direction, int color) {
         var motion = branchMotions.computeIfAbsent(section,
-                ignored -> new BranchMotion(new RetargetableValue(direction, CARD_MOTION), new RetargetableValue(0, CARD_MOTION)));
+                ignored -> new DiySubmenuTransition.Chevron(direction));
         long now = System.nanoTime();
-        motion.direction().target(direction, now);
-        motion.opening().target(expanded(section) ? 1 : 0, now);
-        TargetTileLayer.chevron(graphics, x, y, motion.direction().value(now), motion.opening().value(now), color);
+        motion.update(direction, expanded(section), now);
+        TargetTileLayer.chevron(graphics, x, y, motion.direction(now), motion.opening(now), color);
     }
 
     private boolean expanded(Section section) {
@@ -703,6 +704,8 @@ final class TargetEditor {
 
     void draw(GuiGraphicsExtractor g, int mx, int my, float tick) {
         long now = System.nanoTime();
+        closingPanes.values().removeIf(pane -> pane.transition.progress(now) <= 0);
+        for (var pane : closingPanes.values()) pane.draw(g, pane.visible(now), -1, -1, tick);
         var masks = new Rect[panes.size()];
         for (int i = 0; i < masks.length; i++) masks[i] = panes.get(i).visible(now);
         boolean overCards = cardsAt(mx, my);
@@ -744,18 +747,19 @@ final class TargetEditor {
         private final List<Row> rows = new ArrayList<>();
         private Rect bounds;
         private int total, scroll, thumbGrab, direction, fixedTop, fixedBottom, revealCenter;
-        private long revealedAt;
+        private Section section;
+        private DiySubmenuTransition transition;
         private EditBox filterBox;
         private boolean filterAbove;
         private MenuRow done, back, remove, closeButton;
         private List<AbstractWidget> fixedWidgets = List.of();
-        private Component title;
+        private String title;
 
         Pane(int width) { this.width = width; }
 
         void title(String label) {
             String text = trim(label, width - 2 * PAD - 2);
-            rows.add(new Row(MenuAccent.heading(text), total + 3, 0xFFFFFFFF, null, 0, 0));
+            rows.add(new Row(Component.literal(text), total + 3, 0xFFFFFFFF, null, 0, 0, true));
             total += ROW;
         }
 
@@ -814,7 +818,7 @@ final class TargetEditor {
         }
 
         void header(String label, Runnable onClose) {
-            title = MenuAccent.heading(trim(label, width - 26));
+            title = trim(label, width - 26);
             closeButton = new MenuRow("×", "", null, onClose);
             closeButton.setWidth(14);
             closeButton.centerLabel = true;
@@ -845,11 +849,11 @@ final class TargetEditor {
             return Math.max(1, Math.min(Math.min(total + fixedHeight(), maximum), screenHeight - 2 * MARGIN));
         }
 
-        void attach(Pane parent, Section section, int maxHeight, boolean animate) {
-            attach(parent, section, maxHeight, windowHeight(maxHeight), animate);
+        void attach(Pane parent, Section section, int maxHeight) {
+            attach(parent, section, maxHeight, windowHeight(maxHeight));
         }
 
-        void attach(Pane parent, Section section, int maxHeight, int preferredHeight, boolean animate) {
+        void attach(Pane parent, Section section, int maxHeight, int preferredHeight) {
             var anchor = triggers.get(section);
             int height = windowHeight(maxHeight);
             int anchorY = Math.clamp(anchor.getY(), parent.contentTop(), Math.max(parent.contentTop(), parent.contentBottom() - ROW));
@@ -858,13 +862,12 @@ final class TargetEditor {
             direction = x >= parent.bounds.x() ? 1 : -1;
             filterAbove = !above;
             revealCenter = anchorY + ROW / 2;
-            revealedAt = animate ? transitions.getOrDefault(section, 0L) : 0;
+            this.section = section;
+            transition = submenuMotion.computeIfAbsent(section, ignored -> new DiySubmenuTransition());
+            transition.open(true, System.nanoTime());
+            closingPanes.remove(section);
             anchor.arrowDirection = direction;
             place(x, above ? anchorY + ROW - height : anchorY, height);
-            if (revealedAt == REVEAL_ON_LAYOUT) {
-                revealedAt = System.nanoTime();
-                transitions.put(section, revealedAt);
-            }
             panes.add(this);
         }
 
@@ -948,18 +951,9 @@ final class TargetEditor {
         Rect visible() { return visible(System.nanoTime()); }
 
         Rect visible(long now) {
-            if (revealedAt == 0) return bounds;
-            double elapsed = Math.clamp((now - revealedAt) / (double) ANIMATION, 0, 1);
-            if (elapsed == 1) return bounds;
-            double remaining = 1 - elapsed;
-            double progress = 1 - remaining * remaining * remaining;
-            int startWidth = Math.min(20, width);
-            int startHeight = Math.min(ROW, bounds.h());
-            int startX = direction > 0 ? bounds.x() : bounds.right() - startWidth;
-            int startY = Math.clamp(revealCenter - startHeight / 2, bounds.y(), bounds.bottom() - startHeight);
-            var origin = new ScreenRectangle(startX, startY, startWidth, startHeight);
-            var mask = TargetTileLayer.reveal(bounds.screenRect(), origin, progress);
-            return new Rect(mask.left(), mask.top(), mask.width(), mask.height());
+            if (transition == null) return bounds;
+            var mask = transition.mask(new Area(bounds.x(), bounds.y(), bounds.w(), bounds.h()), direction, revealCenter, ROW, now);
+            return new Rect(mask.x(), mask.y(), mask.width(), mask.height());
         }
 
         AbstractWidget widgetAt(double x, double y) {
@@ -983,6 +977,7 @@ final class TargetEditor {
         }
 
         void draw(GuiGraphicsExtractor g, Rect mask, int mx, int my, float tick) {
+            if (mask.w() <= 0 || mask.h() <= 0) return;
             g.nextStratum();
             g.fill(mask.x() - 1, mask.y() - 1, mask.right() + 1, mask.bottom() + 1, EDGE);
             g.fill(mask.x(), mask.y(), mask.right(), mask.bottom(), BACKGROUND);
@@ -990,7 +985,7 @@ final class TargetEditor {
             int pointerX = hovered ? mx : -1, pointerY = hovered ? my : -1;
             TargetTileLayer.clip(g, mask.screenRect(), () -> {
                 if (title != null)
-                    g.text(font, title, bounds.x() + PAD, bounds.y() + PAD, 0xFFFFFFFF);
+                    g.text(font, MenuAccent.heading(title), bounds.x() + PAD, bounds.y() + PAD, 0xFFFFFFFF);
                 drawRows(g, pointerX, pointerY, tick);
                 for (var widget : fixedWidgets)
                     widget.extractRenderState(g, pointerX, pointerY, tick);
@@ -1008,7 +1003,7 @@ final class TargetEditor {
                     if (y + extra <= content.y()) continue;
                     if (y >= content.bottom()) break;
                     if (row.label() != null)
-                        g.text(font, row.label(), bounds.x() + PAD, y, row.labelColor());
+                        g.text(font, row.displayLabel(), bounds.x() + PAD, y, row.labelColor());
                     if (row.control() != null)
                         row.control().extractRenderState(g, hovered ? mx : -1, hovered ? my : -1, tick);
                 }
@@ -1119,8 +1114,9 @@ final class TargetEditor {
         int low, high, count;
         StructureTags selectedTags;
         try {
-            low = Integer.parseInt(minimum);
-            high = Integer.parseInt(maximum);
+            var saved = draft.placement(target).orElseThrow();
+            low = countMode == null ? Integer.parseInt(minimum) : 0;
+            high = countMode == null || counted() ? Integer.parseInt(maximum) : saved.radius();
             count = usesCount() ? Integer.parseInt(quantity) : 1;
             selectedTags = tags.eyes() ? new StructureTags(tags.abandoned(), tags.spawner(),
                     Integer.parseInt(eyesMinimum), Integer.parseInt(eyesMaximum)) : tags;

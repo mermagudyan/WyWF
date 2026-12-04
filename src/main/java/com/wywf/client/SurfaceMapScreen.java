@@ -1,5 +1,6 @@
 package com.wywf.client;
 
+import dev.diylib.client.ui.DiyContextMenu;
 import dev.diylib.client.ui.DiyVanillaButton;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.wywf.core.DimensionSpace;
@@ -31,7 +32,7 @@ public final class SurfaceMapScreen extends Screen {
     }
     private static final SurfaceColors.Layer[] TERRAIN = {SurfaceColors.Layer.WATER, SurfaceColors.Layer.TEMPERATURE,
             SurfaceColors.Layer.SLOPE, SurfaceColors.Layer.CLIMATE, SurfaceColors.Layer.MATCH};
-    private MapContextMenu context;
+    private DiyContextMenu context;
     private View tab = View.GENERAL;
     private int terrainIndex, header, footer, statusY;
     private TabNavigationBar navigation;
@@ -85,11 +86,13 @@ public final class SurfaceMapScreen extends Screen {
         this(parent,new SavedMapPreview(source,directory));
         worldDirectory = directory;
     }
+    private int mapCenterCoordinate(int overworld) {
+        return dimension == DimensionSpace.END ? 0 : dimension.coordinate(overworld);
+    }
+
     private void resetMapView() {
         var result = session.result();
-        int x = dimension == com.wywf.core.DimensionSpace.END ? 0 : dimension.coordinate(result.centerX);
-        int z = dimension == com.wywf.core.DimensionSpace.END ? 0 : dimension.coordinate(result.centerZ);
-        view.reset(x, z, 2);
+        view.reset(mapCenterCoordinate(result.centerX), mapCenterCoordinate(result.centerZ), 2);
     }
 
     @Override protected void init() {
@@ -186,7 +189,7 @@ public final class SurfaceMapScreen extends Screen {
                 x = result.spawnX();
                 z = result.spawnZ();
             }
-            minecraft.setScreenAndShow(new ReliefScreen(this, session, dimension, x, z));
+            openRelief(x, z);
         }).bounds(center - gap / 2, upperRow, w, 20).build()).active = session.surfaceExpandable() || session.surface() != null;
         addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("dimension_" + dimension.name().toLowerCase(java.util.Locale.ROOT)), b -> {
             dimension = com.wywf.core.DimensionSpace.values()[(dimension.ordinal() + 1) % 3];
@@ -385,7 +388,8 @@ public final class SurfaceMapScreen extends Screen {
             return MapTexts.text("end_void", x, z);
         return MapTexts.text("hover", x, z, ResultTexts.name(exact == null ? estimate.id() : exact.biomes()[index]),
                 exact == null ? estimate.temperature() : exact.temperatures()[index],
-                Math.round(Math.hypot((double)x - session.result().centerX, (double)z - session.result().centerZ)));
+                Math.round(Math.hypot((double)x - mapCenterCoordinate(session.result().centerX),
+                        (double)z - mapCenterCoordinate(session.result().centerZ))));
     }
 
     private boolean inside(double x, double y) {
@@ -403,23 +407,23 @@ public final class SurfaceMapScreen extends Screen {
     }
     private void showContext(double mouseX, double mouseY) {
         int wx = (int)Math.floor(view.worldX(mouseX - left)), wz = (int)Math.floor(view.worldZ(mouseY - top));
-        var entries = new java.util.ArrayList<MapContextMenu.Entry>();
+        var entries = new java.util.ArrayList<DiyContextMenu.Entry>();
         if (session.surfaceExpandable() || session.surface() != null) {
-            entries.add(new MapContextMenu.Entry(MapTexts.label("relief_here"), () -> {
+            entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_here"), () -> {
                 context = null;
-                minecraft.setScreenAndShow(new ReliefScreen(this, session, dimension, wx, wz));
+                openRelief(wx, wz);
             }));
         }
-        entries.add(new MapContextMenu.Entry(MapTexts.label("center_here"), () -> {
+        entries.add(new DiyContextMenu.Entry(MapTexts.label("center_here"), () -> {
             context = null;
             view.reset(wx, wz, view.scale());
             overview.dirty();
         }));
-        entries.add(new MapContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
+        entries.add(new DiyContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
             minecraft.keyboardHandler.setClipboard(MapTexts.clipboardCoordinates(wx, wz));
             context = null;
         }));
-        context = new MapContextMenu(font, width, height, mouseX, mouseY, entries);
+        context = new DiyContextMenu(font, width, height, mouseX, mouseY, entries);
     }
 
     @Override public boolean mouseClicked(MouseButtonEvent e, boolean keyboard) {
@@ -445,7 +449,7 @@ public final class SurfaceMapScreen extends Screen {
         return context != null && context.release() || super.mouseReleased(e);
     }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        if (MapContextMenu.keyboardShortcut(event)) {
+        if (DiyContextMenu.keyboardShortcut(event)) {
             showContext(left + mapWidth / 2.0, top + mapHeight / 2.0);
             return true;
         }
@@ -467,8 +471,24 @@ public final class SurfaceMapScreen extends Screen {
         return super.keyPressed(event);
     }
 
+    private boolean keepingPreview;
+
+    boolean sharesPreview(WorldMapSource source) {
+        return session == source;
+    }
+
+    private void openRelief(int x, int z) {
+        var relief = new ReliefScreen(this, session, dimension, x, z);
+        keepingPreview = true;
+        try {
+            minecraft.setScreenAndShow(relief);
+        } finally {
+            keepingPreview = false;
+        }
+    }
+
     @Override public void removed() {
-        session.pauseSurface();
+        if (!keepingPreview) session.pauseSurface();
         exactTiles.close();
         image.close();
         fitPreview.close();

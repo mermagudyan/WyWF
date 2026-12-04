@@ -4,12 +4,24 @@ import com.wywf.core.DimensionSpace;
 import com.wywf.map.WaterMap;
 import com.wywf.verify.ReliefTile;
 import com.wywf.verify.ReliefDiagnostics;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
 
 record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunlight, int[] chunkOffsets, int[] fogRim, int[] chunkHeights,
-                  int[] stripOffsets, int[] stripHeights, long[][] directions, IceWaterFog iceWaterFog) {
+                  int[] stripOffsets, int[] stripHeights, long[][] directions, IceWaterFog iceWaterFog,
+                  Int2IntOpenHashMap caveFog) {
+    ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunlight, int[] chunkOffsets, int[] fogRim,
+               int[] chunkHeights, int[] stripOffsets, int[] stripHeights, long[][] directions, IceWaterFog iceWaterFog) {
+        this(side, faces, minimum, maximum, sunlight, chunkOffsets, fogRim, chunkHeights,
+                stripOffsets, stripHeights, directions, iceWaterFog, null);
+    }
+
+    int caveFog(int faceOffset) {
+        return caveFog == null ? 0 : caveFog.get(faceOffset);
+    }
+
     static final int STRIP_ROWS = 4, STRIPS_PER_CHUNK = 16 / STRIP_ROWS;
     ReliefMesh(int side, int[] faces, int minimum, int maximum) {
         this(side, faces, minimum, maximum, null, null, null, null, null, null, null, null);
@@ -107,6 +119,7 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
         var neighbors = new ReliefTile[4];
         var columns = new int[4];
         boolean surface = openAir != null;
+        var caveFog = surface ? new Int2IntOpenHashMap() : null;
         float[] sunlight = surface ? new float[side * side] : null;
         int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
         int[] chunkOffsets = new int[tiles.length + 1], chunkHeights = new int[tiles.length * 2];
@@ -181,14 +194,25 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                     int color = tile.voxel(col, y);
                     int type = color & ReliefTile.FACE_TYPE;
                     if ((color == 0 || ReliefTile.shaped(type))
-                            && openAir != null && y < tile.ground()[col] - 1 && openAir.contains(x, y, z)) {
+                            && openAir != null && y < tile.ground()[col] && openAir.contains(x, y, z)) {
                         if (offset == depth - 1) {
                             int capY = color == 0 ? y : y - 1;
                             face(faces, cell, capY, TOP, ReliefTile.CAVE_SHADOW);
                         }
+                        int distance = openAir.caveDistance(x, y, z);
+                        if (distance == ReliefOpenAir.CAVE_FOG_DISTANCE) {
+                            if (caveEnd(tile, col, x, y - 1, z, openAir))
+                                face(faces, cell, y - 1, TOP, ReliefTile.CAVE_SHADOW);
+                            if (caveEnd(tile, col, x, y + 1, z, openAir))
+                                face(faces, cell, y + 1, BOTTOM, ReliefTile.CAVE_SHADOW);
+                        }
                         for (int d = 0; d < neighbors.length; d++) {
-                            if (neighbors[d] != null && neighbors[d].belowSample(columns[d], y))
-                                face(faces, cell + SIDE_X[d] + SIDE_Z[d] * side, y, opposite(SIDE_FACES[d]), ReliefTile.CAVE_SHADOW);
+                            var neighbor = neighbors[d];
+                            if (neighbor == null) continue;
+                            int nx = x + SIDE_X[d], nz = z + SIDE_Z[d];
+                            if (neighbor.belowSample(columns[d], y) || distance == ReliefOpenAir.CAVE_FOG_DISTANCE
+                                    && caveEnd(neighbor, columns[d], nx, y, nz, openAir))
+                                face(faces, nz * side + nx, y, opposite(SIDE_FACES[d]), ReliefTile.CAVE_SHADOW);
                         }
                     }
                     if (color == 0) continue;
@@ -214,17 +238,25 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                         int tint = blended == 0 ? color : ReliefTile.WATER_FACE | (blended & 0xFFFFFF);
                         boolean outside = openAir == null || y >= tile.ground()[col];
                         if ((tile.voxel(col, y + 1) & ReliefTile.FACE_TYPE) != ReliefTile.WATER_FACE) {
-                            visibleWater = outside || openAir.contains(x, y + 1, z);
-                            if (visibleWater) face(faces, cell, y, TOP, tint);
+                            boolean exposedTop = outside || openAir.contains(x, y + 1, z);
+                            if (exposedTop) {
+                                visibleWater = true;
+                                if (!outside) addFog(caveFog, faces.size(), openAir, x, y + 1, z, TOP);
+                                face(faces, cell, y, TOP, tint);
+                            }
                         }
                         for (int d = 0; d < 4; d++) {
                             var neighbor = neighbors[d];
                             if (neighbor == null) continue;
                             int c = columns[d];
-                            if (neighbor.ground() != null && y < neighbor.ground()[c] && neighbor.colors()[c] != 0) continue;
-                            if (neighbor.voxel(c, y) == 0 && !neighbor.belowSample(c, y)
-                                    && (outside || openAir.contains(x + SIDE_X[d], y, z + SIDE_Z[d]))) {
+                            boolean underRoof = neighbor.ground() != null && y < neighbor.ground()[c]
+                                    && neighbor.colors()[c] != 0;
+                            boolean exposedSide = openAir == null
+                                    || openAir.contains(x + SIDE_X[d], y, z + SIDE_Z[d]) || outside && !underRoof;
+                            if (exposedSide && neighbor.voxel(c, y) == 0 && !neighbor.belowSample(c, y)) {
                                 visibleWater = true;
+                                if (!outside || underRoof)
+                                    addFog(caveFog, faces.size(), openAir, x + SIDE_X[d], y, z + SIDE_Z[d], SIDE_FACES[d]);
                                 face(faces, cell, y, SIDE_FACES[d], tint);
                             }
                         }
@@ -243,16 +275,21 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                         if (aboveGround && type != ReliefTile.CLIPPED_FACE && (tile.caveDepth() == 0 || offset > 0))
                             face(faces, cell, y, TOP, color);
                         else if (openAir != null && ((above & ReliefTile.FACE_TYPE) == ReliefTile.WATER_FACE && visibleWater
-                                || openAir.contains(x, y + 1, z)))
-                            face(faces, cell, y, TOP, recessedColor(color,
-                                    type == ReliefTile.CAVE_FLOOR ? 15 : tile.ground()[col] - y));
+                                || openAir.contains(x, y + 1, z))) {
+                            if (color != com.wywf.verify.BlockMapColors.LAVA)
+                                addFog(caveFog, faces.size(), openAir, x, y + 1, z, TOP);
+                            face(faces, cell, y, TOP, color);
+                        }
                         else if (tile.trace() != null)
                             ReliefDiagnostics.face(tile, col, y, "top", aboveGround ? "slice-cap" : "below-ground", tile, col);
                     }
                     int below = tile.voxel(col, y - 1);
                     if (!tile.belowSample(col, y - 1) && exposesFace(below)
-                            && (aboveGround || openAir != null && openAir.contains(x, y - 1, z)))
-                        face(faces, cell, y, BOTTOM, aboveGround ? color : recessedColor(color, tile.ground()[col] - y));
+                            && (aboveGround || openAir != null && openAir.contains(x, y - 1, z))) {
+                        if (!aboveGround && color != com.wywf.verify.BlockMapColors.LAVA)
+                            addFog(caveFog, faces.size(), openAir, x, y - 1, z, BOTTOM);
+                        face(faces, cell, y, BOTTOM, color);
+                    }
                     for (int d = 0; d < 4; d++) {
                         var neighbor = neighbors[d];
                         int c = columns[d];
@@ -271,8 +308,11 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                         if (rejection == null && underRoof && (adjacent & ReliefTile.FACE_TYPE) != ReliefTile.WATER_FACE
                                 && (openAir == null || !openAir.contains(x + SIDE_X[d], y, z + SIDE_Z[d])))
                             rejection = "enclosed-below-ground";
-                        if (rejection == null)
-                            face(faces, cell, y, SIDE_FACES[d], underRoof ? recessedColor(color, roof - y) : color);
+                        if (rejection == null) {
+                            if (underRoof && color != com.wywf.verify.BlockMapColors.LAVA)
+                                addFog(caveFog, faces.size(), openAir, x + SIDE_X[d], y, z + SIDE_Z[d], SIDE_FACES[d]);
+                            face(faces, cell, y, SIDE_FACES[d], color);
+                        }
                         else if (tile.trace() != null)
                             ReliefDiagnostics.face(tile, col, y, SIDE_NAMES[d], rejection, neighbor, c);
                     }
@@ -287,6 +327,12 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                 int src = prior.chunkOffsets[chunk];
                 int count = prior.chunkOffsets[chunk + 1] - src;
                 int delta = faces.size() - src;
+                if (caveFog != null && prior.caveFog != null && !prior.caveFog.isEmpty()) {
+                    for (int offset = src; offset < src + count; offset += 3) {
+                        int packed = prior.caveFog(offset);
+                        if (packed != 0) caveFog.put(offset + delta, packed);
+                    }
+                }
                 faces.addElements(faces.size(), prior.faces, src, count);
                 for (int strip = stripStart; strip < stripStart + STRIPS_PER_CHUNK; strip++)
                     stripOffsets[strip] = prior.stripOffsets[strip] + delta;
@@ -307,7 +353,7 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
         long[][] directions = packedFaces.length >= 300_000 ? directionMask(packedFaces, cancelled) : null;
         return new ReliefMesh(side, packedFaces, min, max, sunlight, chunkOffsets, fogRim, chunkHeights,
                 stripOffsets, stripHeights, directions,
-                surface ? IceWaterFog.build(tiles, tileSide, cancelled) : null);
+                surface ? IceWaterFog.build(tiles, tileSide, cancelled) : null, caveFog);
     }
 
     static long[][] directionMask(int[] faces, java.util.function.BooleanSupplier cancelled) {
@@ -328,10 +374,16 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
         return directions;
     }
 
-    private static int recessedColor(int color, int depth) {
-        if (color == com.wywf.verify.BlockMapColors.LAVA)
-            return color;
-        return (0xE0 + Math.clamp(depth, 1, 15)) << 24 | (color & 0xFFFFFF);
+    private static boolean caveEnd(ReliefTile tile, int column, int x, int y, int z, ReliefOpenAir air) {
+        int offset = tile.heights()[column] - y;
+        return offset >= 0 && offset < tile.depth(column)
+                && tile.sampledAir(column, offset) && !air.contains(x, y, z);
+    }
+
+    private static void addFog(Int2IntOpenHashMap fog, int face, ReliefOpenAir air, int x, int y, int z, int direction) {
+        if (air == null) return;
+        int packed = air.fogCorners(x, y, z, direction);
+        if (packed != 0) fog.put(face, packed);
     }
 
     private static int opposite(int direction) {

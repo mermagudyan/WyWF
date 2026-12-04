@@ -1,5 +1,6 @@
 package com.wywf.client;
 
+import dev.diylib.client.ui.DiyContextMenu;
 import dev.diylib.client.ui.DiyVanillaButton;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.wywf.core.DimensionSpace;
@@ -54,7 +55,7 @@ final class ReliefScreen extends Screen {
     private PendingOutline pendingOutline;
     private ReliefRaster.Outline outline, renderedOutline;
     private long outlineStartedAt;
-    private MapContextMenu context;
+    private DiyContextMenu context;
     private boolean panDragged;
     private WorldPoint rotationPivot;
     private final MapImage image = new MapImage();
@@ -100,6 +101,7 @@ final class ReliefScreen extends Screen {
     private boolean pendingRadius;
     private int caveY, fog, sampledFog, ready;
     private long lastChunkAt;
+    private boolean reportedChunkDelay;
     private boolean chunkWarning;
     private Integer loadedCut;
     private boolean hasRegion;
@@ -119,6 +121,7 @@ final class ReliefScreen extends Screen {
         super(MapTexts.label("relief_view"));
         this.parent = parent;
         this.source = source;
+        source.prepareRelief();
         this.dimension = dimension;
         focusX = launchX = x;
         focusZ = launchZ = z;
@@ -234,6 +237,7 @@ final class ReliefScreen extends Screen {
         pageLoads.enqueue(offsets);
         ready = meshTiles = 0;
         lastChunkAt = System.nanoTime();
+        reportedChunkDelay = false;
         chunkWarning = false;
         lastMeshNanos = lastUploadedAt = 0;
         if (hasRegion && java.util.Objects.equals(loadedCut, cut)) {
@@ -426,6 +430,7 @@ final class ReliefScreen extends Screen {
             if (caveTiles[index] == null) {
                 ready++;
                 lastChunkAt = System.nanoTime();
+                reportedChunkDelay = false;
             }
             caveTiles[index] = tile;
             if (tile.fog() != 0) sampledFog = tile.fog();
@@ -543,7 +548,8 @@ final class ReliefScreen extends Screen {
         boolean cameraMoving = easeCamera(now);
         boolean stillLoading = pageLoads.loading();
         long rebuildInterval = Math.clamp(lastMeshNanos * 2, 250_000_000L, 1_200_000_000L);
-        boolean rebuildBatch = !stillLoading || ready - meshTiles >= 64 && now - meshStartedAt >= rebuildInterval;
+        int nextBatch = Math.clamp(meshTiles / 2, 8, 64);
+        boolean rebuildBatch = !stillLoading || ready - meshTiles >= nextBatch && now - meshStartedAt >= rebuildInterval;
         if (building != null && building.isDone()) {
             if (building.isCompletedExceptionally()) meshDirty = true;
             else {
@@ -555,7 +561,8 @@ final class ReliefScreen extends Screen {
         long revision = regionRevision;
         java.util.function.BooleanSupplier cancelled = () -> closed || revision != regionRevision;
         if (meshDirty && building == null && preparedMesh == null && ready > 0
-                && (mesh == null ? ready >= 12 || !stillLoading || hasImage : rebuildBatch)) {
+                && (gpu == null || !gpu.uploading())
+                && (mesh == null ? ready >= 4 || !stillLoading || hasImage : rebuildBatch)) {
             var tiles = caveTiles.clone();
             int side = chunkSide;
             meshStartedAt = now;
@@ -571,8 +578,9 @@ final class ReliefScreen extends Screen {
             });
         }
         if (frame != null || mesh == null && preparedMesh == null || mapHeight() <= 0 || width <= 24) return;
-        boolean newGeometry = preparedMesh != null;
-        boolean canUseGpu = gpu != null && !stillLoading && !meshDirty && building == null;
+        var update = preparedMesh;
+        boolean newGeometry = update != null;
+        boolean canUseGpu = gpu != null;
         var geometry = preparedMesh == null ? mesh : preparedMesh.mesh();
         var coverage = preparedMesh == null ? meshCoverage : preparedMesh.coverage();
         if (pendingOutline != null && hasStructureChunks(pendingOutline.structure(), coverage, originX, originZ, chunkSide)) {
@@ -633,6 +641,13 @@ final class ReliefScreen extends Screen {
                         }
                         lastUploadedAt = submitted;
                     }
+                    return;
+                }
+
+                if (gpuImage && gpu.uploading()) {
+                    // keep the last complete frame until the replacement buffers are ready
+                    preparedMesh = update;
+                    dirty = cameraChanged;
                     return;
                 }
             } catch (RuntimeException | LinkageError error) {
@@ -699,7 +714,13 @@ final class ReliefScreen extends Screen {
         Component label = null;
         if (failed) {
             label = MapTexts.label("relief_chunks_failed", missing);
-        } else if (loading && idleSeconds >= 5) {
+        } else if (loading && idleSeconds >= 12) {
+            if (!reportedChunkDelay) {
+                reportedChunkDelay = true;
+                WYWFClient.LOGGER.warn("[Relief loading] no new chunks for {}s: seed={} dimension={} chunks={}/{} status={} parked={} surfaceBusy={}",
+                        idleSeconds, source.result().seed, dimension.id, ready, caveTiles.length,
+                        source.summary().status(), source.parked(), source.surfaceBusy());
+            }
             warning = true;
             label = MapTexts.label("relief_chunks_waiting", idleSeconds);
         } else if (loading && chunkWarning) {
@@ -761,7 +782,10 @@ final class ReliefScreen extends Screen {
     }
 
     private WorldPoint pointAt(double mouseX, double mouseY, boolean traceSurface) {
-        var view = camera();
+        return pointAt(mouseX, mouseY, camera(), traceSurface);
+    }
+
+    private WorldPoint pointAt(double mouseX, double mouseY, Probe view, boolean traceSurface) {
         double px = (mouseX - 12) * view.width() / Math.max(1, width - 24);
         double py = (mouseY - mapTop) * view.height() / Math.max(1, mapHeight());
         double across = (px - view.width() * (.5 + view.panX())) / view.pixelsPerBlock();
@@ -858,30 +882,32 @@ final class ReliefScreen extends Screen {
     }
 
     private void showContext(double mouseX, double mouseY) {
-        var point = pointAt(mouseX, mouseY);
-        var entries = new ArrayList<MapContextMenu.Entry>();
-        entries.add(new MapContextMenu.Entry(MapTexts.label("relief_go_back"), this::returnToView, !jumpHistory.isEmpty()));
-        entries.add(new MapContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
+        var view = previousImage && lastProbe != null ? lastProbe : camera();
+        var point = pointAt(mouseX, mouseY, view, view.revision() == regionRevision);
+        var entries = new ArrayList<DiyContextMenu.Entry>();
+        entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_go_back"), this::returnToView, !jumpHistory.isEmpty()));
+        entries.add(new DiyContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
             minecraft.keyboardHandler.setClipboard((int)Math.floor(point.x()) + " "
                     + (int)Math.floor(point.y()) + " " + (int)Math.floor(point.z()));
             context = null;
         }));
-        entries.add(new MapContextMenu.Entry(MapTexts.label("center_here"), () -> {
+        entries.add(new DiyContextMenu.Entry(MapTexts.label("center_here"), () -> {
             context = null;
             centerOn(point);
         }));
+        entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_here"), () -> loadAround(point)));
         if (!caves) {
             var biome = targets.nearestBiome(point.x(), point.z());
-            if (biome != null) entries.add(new MapContextMenu.Entry(MapTexts.label("relief_jump_biome", biome.name()), () -> jump(biome)));
-            for (var structure : targets.structures()) {
+            if (biome != null) entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_jump_biome", biome.name()), () -> jump(biome)));
+            for (var structure : targets.contextStructures(point.x(), point.z(), pin -> loaded(pin.x(), pin.z()))) {
                 var text = MapTexts.label("relief_jump_structure", structure.name()).copy()
                         .append(" (" + structure.x() + ", " + structure.z() + ")");
-                entries.add(new MapContextMenu.Entry(text, () -> jump(structure)));
+                entries.add(new DiyContextMenu.Entry(text, () -> jump(structure)));
             }
             var spawn = targets.spawn();
-            if (spawn != null) entries.add(new MapContextMenu.Entry(MapTexts.label("relief_jump_spawn"), () -> jump(spawn)));
+            if (spawn != null) entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_jump_spawn"), () -> jump(spawn)));
         }
-        context = new MapContextMenu(font, width, height, mouseX, mouseY, entries);
+        context = new DiyContextMenu(font, width, height, mouseX, mouseY, entries);
     }
 
     private void centerOn(WorldPoint point) {
@@ -892,12 +918,33 @@ final class ReliefScreen extends Screen {
         dirty = true;
     }
 
-    private void jump(ReliefTargets.Pin pin) {
+    private void loadAround(WorldPoint point) {
+        rememberView();
+        context = null;
+        pendingTarget = null;
+        clearOutline();
+        int x = (int)Math.floor(point.x()), z = (int)Math.floor(point.z());
+        boolean regionChanged = (x >> 4) != (focusX >> 4) || (z >> 4) != (focusZ >> 4);
+        focusX = x;
+        focusZ = z;
+        if (regionChanged) {
+            float previousCenterY = centerY;
+            resetSlice();
+            centerY = previousCenterY;
+        }
+        centerOn(point);
+    }
+
+    private void rememberView() {
         var view = new CameraView(focusX, focusZ, caves, caveY, renderedYaw, renderedPitch, renderedZoom, panX, panY);
         if ((jumpHistory.isEmpty() || pendingTarget == null && !previousImage) && !view.equals(jumpHistory.peekLast())) {
             if (jumpHistory.size() == 8) jumpHistory.removeFirst();
             jumpHistory.addLast(view);
         }
+    }
+
+    private void jump(ReliefTargets.Pin pin) {
+        rememberView();
         context = null;
         rotationPivot = null;
         var structure = pin.structure();
@@ -921,9 +968,9 @@ final class ReliefScreen extends Screen {
         pendingTarget = null;
         rotationPivot = null;
         clearOutline();
-        boolean modeChanged = caves != view.caves();
+        boolean sliceChanged = caves != view.caves() || caves && caveY != view.caveY();
         boolean regionChanged = focusX != view.focusX() || focusZ != view.focusZ()
-                || modeChanged || caves && caveY != view.caveY();
+                || sliceChanged;
         focusX = view.focusX();
         focusZ = view.focusZ();
         caves = view.caves();
@@ -936,7 +983,7 @@ final class ReliefScreen extends Screen {
         panY = view.panY();
         cameraUpdatedAt = System.nanoTime();
         dirty = true;
-        if (modeChanged) rebuildWidgets();
+        if (sliceChanged) rebuildWidgets();
     }
 
     private static boolean structureFits(com.wywf.verify.VerifiedAnchor structure, int originX, int originZ, int side) {
@@ -1045,7 +1092,7 @@ final class ReliefScreen extends Screen {
     }
 
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        if (MapContextMenu.keyboardShortcut(event)) {
+        if (DiyContextMenu.keyboardShortcut(event)) {
             showContext(width / 2.0, mapTop + mapHeight() / 2.0);
             return true;
         }
@@ -1174,12 +1221,23 @@ final class ReliefScreen extends Screen {
 
     private void switchDimension(DimensionSpace destination) {
         if (pendingRadius) ReliefRadius.save(radius, false);
-        minecraft.setScreenAndShow(new ReliefScreen(parent, source, destination, launchX, launchZ));
+        switchScreen(new ReliefScreen(parent, source, destination, launchX, launchZ), true);
     }
 
     @Override public void onClose() {
         if (pendingRadius) ReliefRadius.save(radius, false);
-        Minecraft.getInstance().setScreenAndShow(parent);
+        switchScreen(parent, parent instanceof SurfaceMapScreen map && map.sharesPreview(source));
+    }
+
+    private boolean keepingPreview;
+
+    private void switchScreen(Screen next, boolean sharePreview) {
+        keepingPreview = sharePreview;
+        try {
+            Minecraft.getInstance().setScreenAndShow(next);
+        } finally {
+            keepingPreview = false;
+        }
     }
 
     @Override public void removed() {
@@ -1195,7 +1253,7 @@ final class ReliefScreen extends Screen {
         idleBuffers = null;
         lastProbe = null;
         displayedProbeFaces = null;
-        source.pauseSurface();
+        if (!keepingPreview) source.pauseSurface();
         clearOutline();
         image.close();
         portalEye.close();

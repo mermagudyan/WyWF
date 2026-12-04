@@ -69,6 +69,7 @@
   "wywf.results.verify_passed": "Server check: passed",
   "wywf.results.verify_failed": "Server check: rejected",
   "wywf.results.verify_incomplete": "Server check: incomplete",
+  "wywf.results.create_failed": "Could not open the selected world. See the game log for details.",
   "wywf.results.verify_error": "Server check: error",
   "wywf.results.more": "Search more",
   "wywf.results.details": "Details",
@@ -477,5 +478,6 @@
   "wywf.constructor.preset.badlands_portal": "Badlands portal",
   "wywf.constructor.preset.camp_and_village": "Camp and village",
   "wywf.constructor.preset.nether_fortress": "Nether fortress start",
-  "wywf.constructor.preset.end_city": "End city"
+  "wywf.constructor.preset.end_city": "End city",
+  "wywf.constructor.restore_settings": "Reset settings"
 }

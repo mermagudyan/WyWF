@@ -9,6 +9,7 @@ import com.wywf.verify.VerifiedAnchor;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 final class ReliefRaster {
     static final int PROBE_EDGE_FOG = -2;
@@ -28,7 +29,7 @@ final class ReliefRaster {
     }
 
     private record PlacedQuad(float x, float y, float z, Quad shape, int direction) {}
-    private record ProjectedShape(PlacedQuad[] parts, PlacedQuad eye, int color) {}
+    private record ProjectedShape(PlacedQuad[] parts, List<PlacedQuad> eye, int color) {}
 
 
     private record Quad(float ux, float uy, float vx, float vy, float uDepth, float vDepth,
@@ -446,17 +447,14 @@ final class ReliefRaster {
                     if (material == ReliefTile.ENTRANCE_FACE)
                         color = MenuAccent.mix(0xFF000000 | color, 0xFF181821,
                                 .83f * Math.clamp((up.depth - .38f) / .35f, 0, 1));
-                    else if ((material & 0xF0000000) == 0xE0000000) {
-                        int recess = (material >>> 24) & 15;
-                        color = MenuAccent.mix(0xFF000000 | color, 0xFF181821, Math.min(.92f, .35f + recess * .075f));
-                    } else if (ReliefTile.shaped(material)) {
+                    else if (ReliefTile.shaped(material)) {
                         currentFace = i;
                         drawShape(x, y, z, color, haze, shadow(mesh, cell, y));
                         continue;
                     }
                 }
                 currentFace = i;
-                face(x, y, z, face, color, haze, shadow(mesh, cell, y));
+                face(x, y, z, face, color, haze, shadow(mesh, cell, y), null, mesh.caveFog(i));
             }
         }
         if (!netherSlice && mesh.fogRim() != null) drawFogRim(mesh.fogRim(), side, mesh.minimum(), false);
@@ -474,7 +472,7 @@ final class ReliefRaster {
                 if (ReliefTile.plant(color & ReliefTile.FACE_TYPE))
                     drawPlant(x, y, z, color, haze, shadow(mesh, cell, y));
                 else {
-                    face(x, y, z, faces[i] % 6, color, haze, 0, mesh.iceWaterFog());
+                    face(x, y, z, faces[i] % 6, color, haze, 0, mesh.iceWaterFog(), mesh.caveFog(i));
                 }
             }
         }
@@ -576,14 +574,15 @@ final class ReliefRaster {
     }
 
     private void face(int x, int y, int z, int direction, int color, float haze, float shadow) {
-        face(x, y, z, direction, color, haze, shadow, null);
+        face(x, y, z, direction, color, haze, shadow, null, 0);
     }
 
-    private void face(int x, int y, int z, int direction, int color, float haze, float shadow, IceWaterFog iceFog) {
+    private void face(int x, int y, int z, int direction, int color, float haze, float shadow,
+                      IceWaterFog iceFog, int caveFog) {
         int lighting = color == ReliefTile.CAVE_SHADOW || (color & ReliefTile.FACE_TYPE) == ReliefTile.ICE_WATER_SHADOW
                 ? -1 : direction;
         quad(x + (direction == ReliefMesh.EAST ? 1 : 0), y + (direction == ReliefMesh.TOP ? 1 : 0),
-                z + (direction == ReliefMesh.SOUTH ? 1 : 0), faceShapes[direction], color, haze, lighting, shadow, 0, iceFog);
+                z + (direction == ReliefMesh.SOUTH ? 1 : 0), faceShapes[direction], color, haze, lighting, shadow, 0, iceFog, caveFog);
     }
 
     private void drawCrystal(int x, int y, int z, int direction, int color) {
@@ -613,23 +612,29 @@ final class ReliefRaster {
             var geometry = ReliefShapes.get(id);
             var boxes = geometry.boxes();
             var parts = new java.util.ArrayList<PlacedQuad>(boxes.size() * 3);
-            PlacedQuad eye = null;
+            boolean portalEye = (id & ReliefTile.FACE_TYPE) == ReliefTile.END_PORTAL_EYE;
+            var eye = portalEye ? new java.util.ArrayList<PlacedQuad>(5) : null;
             for (var bounds : boxes) {
                 float x0 = (float) bounds.minX, y0 = (float) bounds.minY, z0 = (float) bounds.minZ;
                 float x1 = (float) bounds.maxX, y1 = (float) bounds.maxY, z1 = (float) bounds.maxZ;
                 int first = parts.size();
                 box(parts, x0, y0, z0, x1, y1, z1);
-                if ((id & ReliefTile.FACE_TYPE) == ReliefTile.END_PORTAL_EYE && y1 > 13f / 16 && visible(ReliefMesh.TOP))
-                    eye = parts.remove(first);
+                if (portalEye && y1 > 13f / 16) {
+                    var faces = parts.subList(first, parts.size());
+                    for (var face : faces) {
+                        if (face.direction != ReliefMesh.BOTTOM) eye.add(face);
+                    }
+                    faces.removeIf(face -> face.direction != ReliefMesh.BOTTOM);
+                }
             }
             projected = new ProjectedShape(parts.toArray(PlacedQuad[]::new), eye, geometry.color());
             projectedShapes.put(id, projected);
         }
         drawParts(x, y, z, projected.parts, projected.color, haze, shadow);
-        var eye = projected.eye;
-        if (eye != null) {
+        if (projected.eye != null) {
             drawingEye = true;
-            quad(x + eye.x, y + eye.y, z + eye.z, eye.shape, 0xFF111D29, haze, eye.direction, 0, 0);
+            for (var eye : projected.eye)
+                quad(x + eye.x, y + eye.y, z + eye.z, eye.shape, 0xFF111D29, haze, eye.direction, 0, 0);
             drawingEye = false;
         }
     }
@@ -712,11 +717,11 @@ final class ReliefRaster {
     }
 
     private void quad(float x, float y, float z, Quad shape, int color, float haze, int direction, float shadow, float fogHeight) {
-        quad(x, y, z, shape, color, haze, direction, shadow, fogHeight, null);
+        quad(x, y, z, shape, color, haze, direction, shadow, fogHeight, null, 0);
     }
 
     private void quad(float x, float y, float z, Quad shape, int color, float haze, int direction, float shadow,
-                      float fogHeight, IceWaterFog iceFog) {
+                      float fogHeight, IceWaterFog iceFog, int caveFog) {
         if (!shape.visible) return;
         float dx = x - halfSide, dz = z - halfSide, dy = y - heightCenter;
         float sx = screenX + east.x * dx + south.x * dz;
@@ -741,6 +746,7 @@ final class ReliefRaster {
         boolean plant = ReliefTile.plant(material);
         if (direction >= 0 && !water) color = light(color, direction, shadow);
         int fill = haze == 0 ? 0xFF000000 | color : MenuAccent.mix(0xFF000000 | color, background, haze);
+        int caveColor = haze == 0 ? 0xFF181821 : MenuAccent.mix(0xFF181821, background, haze);
         int waterTint = 0;
         if (water) {
             int tint = (color & 0xFFFFFF) == 0 ? 0xFF1B464E : 0xFF000000 | color;
@@ -761,6 +767,8 @@ final class ReliefRaster {
                 if (u < -1e-5f || u > 1.00001f || v < -1e-5f || v > 1.00001f) continue;
                 float d = baseDepth + u * uDepth + v * vDepth;
                 if (d <= depth[i]) continue;
+                float caveOpacity = caveFog == 0 ? 0 : caveOpacity(caveFog, u, v);
+                int waterColor = caveFog == 0 ? waterTint : MenuAccent.mix(waterTint, caveColor, caveOpacity);
                 if (water || plant) {
                     if (d <= overlayDepth[i]
                             || plant && clipPlantsToTerrain && depth[i] == Float.NEGATIVE_INFINITY) continue;
@@ -774,11 +782,11 @@ final class ReliefRaster {
                                 || v > .32f && v < .48f && u > .66f && u < .80f);
                         pixels[i] = MenuAccent.mix(opaquePixels[i], berryPixel ? berry : fill, .8f);
                     } else if (depth[i] == Float.NEGATIVE_INFINITY) {
-                        pixels[i] = waterTint;
+                        pixels[i] = waterColor;
                     } else {
                         float distance = Math.clamp((d - depth[i]) * up.depth, 0, 36);
                         float opacity = 1 - .71f / (1 + distance * .42f);
-                        pixels[i] = MenuAccent.mix(opaquePixels[i], waterTint, opacity);
+                        pixels[i] = MenuAccent.mix(opaquePixels[i], waterColor, opacity);
                         if (underIce && distance > 0) {
                             // sample the submerged surface along the ray, below the water face
                             float ray = d - depth[i];
@@ -793,9 +801,15 @@ final class ReliefRaster {
                     depth[i] = d;
                     if (eyeMask != null) eyeMask[i] = eyeAlpha;
                     if (probes != null) probes[i] = currentFace;
-                    pixels[i] = fill;
+                    pixels[i] = caveFog == 0 ? fill : MenuAccent.mix(fill, caveColor, caveOpacity);
                 }
             }
         }
+    }
+
+    static float caveOpacity(int packed, float u, float v) {
+        int a = packed & 63, b = packed >>> 6 & 63, c = packed >>> 12 & 63, d = packed >>> 18;
+        if (u + v <= 1) return (a + (b - a) * u + (c - a) * v) / 63f;
+        return (d + (c - d) * (1 - u) + (b - d) * (1 - v)) / 63f;
     }
 }

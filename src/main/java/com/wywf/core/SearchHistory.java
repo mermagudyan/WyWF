@@ -56,7 +56,11 @@ public final class SearchHistory {
         return findReview(key, query).candidates();
     }
 
-    public synchronized CandidateReview findReview(String key, ParsedQuery query) {
+    public CandidateReview findReview(String key, ParsedQuery query) {
+        return findReview(key, query, true);
+    }
+
+    public synchronized CandidateReview findReview(String key, ParsedQuery query, boolean reuseVerification) {
         boolean offline = offlineKey(key);
         boolean preserveCoordinates = query.place() != null;
         var results = new LinkedHashMap<Object, SearchResult>();
@@ -65,7 +69,7 @@ public final class SearchHistory {
             var result = seed.restore(query, offline);
             if (result != null && results.putIfAbsent(seed.identity(preserveCoordinates), result) == null) {
                 var verification = completed(seed.verification);
-                if (verification != null) checks.put(result, verification);
+                if (reuseVerification && verification != null) checks.put(result, verification);
             }
         });
         var review = new CandidateReview(List.copyOf(results.values()), null, false);

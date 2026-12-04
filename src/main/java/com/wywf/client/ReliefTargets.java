@@ -20,7 +20,11 @@ final class ReliefTargets implements AutoCloseable {
         String name() { return spawn ? MapTexts.text("spawn_marker") : ResultTexts.name(id); }
     }
 
-    private record StructureStartKey(String id, int chunkX, int chunkZ) {}
+    private record StructureStartKey(String id, int chunkX, int chunkZ) {
+        static StructureStartKey of(VerifiedAnchor anchor) {
+            return new StructureStartKey(anchor.structureId(), anchor.x() >> 4, anchor.z() >> 4);
+        }
+    }
 
     private final WorldMapSource source;
     private final DimensionSpace dimension;
@@ -56,7 +60,7 @@ final class ReliefTargets implements AutoCloseable {
         for (var anchor : structureAnchors) {
             if (!dimension.id.equals(anchor.dimension())) continue;
             // Verification and discovery can capture different piece heights for the same start.
-            var key = new StructureStartKey(anchor.structureId(), anchor.x() >> 4, anchor.z() >> 4);
+            var key = StructureStartKey.of(anchor);
             var previous = pins.get(key);
             if (previous != null && anchor.bounds().isEmpty()) continue;
             int x = anchor.minX() + (anchor.maxX() - anchor.minX()) / 2;
@@ -196,6 +200,20 @@ final class ReliefTargets implements AutoCloseable {
     }
 
     List<Pin> structures() { return structures; }
+
+    List<Pin> contextStructures(double x, double z, java.util.function.Predicate<Pin> loaded) {
+        var matches = source.anchors().stream().filter(anchor -> dimension.id.equals(anchor.dimension()))
+                .map(StructureStartKey::of).collect(Collectors.toSet());
+        var nearby = new ArrayList<Pin>();
+        var result = new ArrayList<Pin>();
+        for (var pin : structures) {
+            if (matches.contains(StructureStartKey.of(pin.structure()))) result.add(pin);
+            else if (loaded.test(pin)) nearby.add(pin);
+        }
+        nearby.sort(java.util.Comparator.comparingDouble(pin -> Math.hypot(pin.x() - x, pin.z() - z)));
+        result.addAll(nearby.subList(0, Math.min(8, nearby.size())));
+        return result;
+    }
     Pin spawn() { return spawn; }
 
     @Override public void close() {

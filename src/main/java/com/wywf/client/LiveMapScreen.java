@@ -1,5 +1,6 @@
 package com.wywf.client;
 
+import dev.diylib.client.ui.DiyContextMenu;
 import dev.diylib.client.ui.DiyVanillaButton;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.wywf.WYWFClient;
@@ -170,7 +171,7 @@ final class LiveMapScreen extends Screen {
         invalidate();
     }
 
-    private MapContextMenu context;
+    private DiyContextMenu context;
 
     private void initGeneral() {
         int row = footer - 23, count = !full ? 2 : metadata == null ? 3 : 4;
@@ -385,20 +386,20 @@ final class LiveMapScreen extends Screen {
 
     private void showContext(double mouseX, double mouseY) {
         int wx = (int)Math.floor(viewport.worldX(mouseX - x)), wz = (int)Math.floor(viewport.worldZ(mouseY - y));
-        context = new MapContextMenu(font, width, height, mouseX, mouseY, List.of(
-                new MapContextMenu.Entry(MapTexts.label("center_here"), () -> {
+        context = new DiyContextMenu(font, width, height, mouseX, mouseY, List.of(
+                new DiyContextMenu.Entry(MapTexts.label("center_here"), () -> {
                     context = null;
                     viewport.reset(wx, wz, viewport.scale());
                     if (overview != null) overview.dirty();
                 }),
-                new MapContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
+                new DiyContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
                     minecraft.keyboardHandler.setClipboard(MapTexts.clipboardCoordinates(wx, wz));
                     context = null;
                 })));
     }
 
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        if (MapContextMenu.keyboardShortcut(event)) {
+        if (DiyContextMenu.keyboardShortcut(event)) {
             showContext(x + mapWidth / 2.0, y + mapHeight / 2.0);
             return true;
         }

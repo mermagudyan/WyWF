@@ -12,7 +12,7 @@ layout(std140) uniform ReliefScene {
 uniform sampler2D OpaqueColor;
 uniform sampler2D OpaqueDepth;
 uniform isampler2D IceField;
-layout(location = 0) flat in vec3 Tint;
+layout(location = 0) in vec3 Tint;
 layout(location = 1) flat in int Material;
 layout(location = 2) in vec2 UV;
 layout(location = 3) flat in int Detail;

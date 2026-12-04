@@ -11,7 +11,7 @@ import java.util.function.BooleanSupplier;
 
 final class ReliefGpuGeometry {
     static final int WORDS = 6;
-    static final int QUAD = 0, CRYSTAL = 1, PLANT = 2, PLANT_CROSS = 3, RIM = 4, SLICE_RIM = 5;
+    static final int QUAD = 0, CRYSTAL = 1, PLANT = 2, PLANT_CROSS = 3, RIM = 4, SLICE_RIM = 5, CAVE_QUAD = 6;
     static final int ANY_DIRECTION = 6, DIRECTIONS = 7;
     private static final int FULL_BOX = 128 | 128 << 8 | 128 << 16;
 
@@ -55,12 +55,13 @@ final class ReliefGpuGeometry {
                     continue;
                 }
                 float shadow = ReliefRaster.shadow(mesh, cell, y);
+                int caveFog = mesh.caveFog(i);
                 if (ReliefTile.plant(material)) {
                     int tint = material | (ReliefRaster.directionalColor(color, ReliefMesh.TOP, shadow) & 0xFFFFFF);
                     instance(overlays, x, y, z, tint, PLANT, 0, FULL_BOX, ReliefMesh.TOP, 0);
                     instance(overlays, x, y, z, tint, PLANT_CROSS, 0, FULL_BOX, ReliefMesh.TOP, 0);
                 } else if (material == ReliefTile.WATER_FACE) {
-                    instance(overlays, x, y, z, color, QUAD, 0, FULL_BOX, dir, 0);
+                    instance(overlays, x, y, z, color, caveFog == 0 ? QUAD : CAVE_QUAD, caveFog, FULL_BOX, dir, 0);
                 } else if (ReliefTile.shaped(material)) {
                     var shape = ReliefShapes.get(color);
                     boolean eye = material == ReliefTile.END_PORTAL_EYE;
@@ -71,24 +72,20 @@ final class ReliefGpuGeometry {
                     for (AABB box : shape.boxes()) {
                         int low = pack(box.minX, box.minY, box.minZ), high = pack(box.maxX, box.maxY, box.maxZ);
                         for (int d = 0; d < 6; d++) {
-                            int tint = eye && d == ReliefMesh.TOP && box.maxY > 13d / 16
+                            int tint = eye && d != ReliefMesh.BOTTOM && box.maxY > 13d / 16
                                     ? ReliefTile.END_PORTAL_EYE | 0x111D29
                                     : ReliefRaster.directionalColor(shape.color(), d, shadow);
                             instance(terrain[d], x, y, z, tint, QUAD, low, high, d, 0);
                         }
                     }
                 } else {
-                    int kind = material == ReliefTile.END_CRYSTAL ? CRYSTAL : QUAD;
+                    int kind = material == ReliefTile.END_CRYSTAL ? CRYSTAL : caveFog == 0 ? QUAD : CAVE_QUAD;
                     int tint = color;
                     if (kind != CRYSTAL && material != ReliefTile.ENTRANCE_FACE
                             && color != ReliefTile.CAVE_SHADOW && material != ReliefTile.ICE_WATER_SHADOW) {
-                        if ((material & 0xF0000000) == 0xE0000000) {
-                            int recess = material >>> 24 & 15;
-                            tint = MenuAccent.mix(0xFF000000 | color, 0xFF181821, Math.min(.92f, .35f + recess * .075f));
-                        }
                         tint = ReliefRaster.directionalColor(tint, dir, shadow);
                     }
-                    instance(terrain[kind == CRYSTAL ? ANY_DIRECTION : dir], x, y, z, tint, kind, 0, FULL_BOX, dir, Math.round(31 * shadow));
+                    instance(terrain[kind == CRYSTAL ? ANY_DIRECTION : dir], x, y, z, tint, kind, caveFog, FULL_BOX, dir, Math.round(31 * shadow));
                 }
             }
         }

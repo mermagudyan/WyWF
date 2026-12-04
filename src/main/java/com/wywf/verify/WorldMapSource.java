@@ -17,6 +17,7 @@ public interface WorldMapSource {
     default SurfaceCache surfaceCache(DimensionSpace dimension) {
         return dimension == DimensionSpace.OVERWORLD ? surfaceCache() : null;
     }
+    default void prepareRelief() {}
     default void pauseSurface(){}
     List<VerifiedAnchor> anchors();
     default List<VerifiedAnchor> mapAnchors(){return anchors();}

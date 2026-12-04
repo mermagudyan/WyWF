@@ -109,7 +109,7 @@ public final class ReliefBlocks {
             int sampleBottom = (int)Math.max(bottom, (long)lowest - ReliefTile.DEPTH + 1);
             int depth = floor - sampleBottom + 1;
             String[] traceColumn = traced ? (trace[i] = new String[depth]) : null;
-            int support = 0, solidY = floor;
+            int solidY = floor;
             if (ground != null) ground[i] = floor - depth;
             boolean caveAirAbove = false, canCoverWater = ground != null, underRiverIce = false;
             for (int offset = 0; offset < depth; offset++) {
@@ -145,9 +145,8 @@ public final class ReliefBlocks {
                 int material = value & ReliefTile.FACE_TYPE;
                 if (material != ReliefTile.FACE_TYPE) solidY = floor - offset - 1;
                 canCoverWater = canCoverWater && (material == 0 || ReliefTile.plant(material) || below.is(Blocks.SNOW));
-                if (ground == null || support == 3) continue;
-                support = naturalGround(below) ? support + 1 : 0;
-                if (support == 3) ground[i] = floor - offset + 2;
+                // a thin ledge still roofs the air below it, even with no solid blocks beneath it
+                if (ground != null && ground[i] == floor - depth && naturalGround(below)) ground[i] = floor - offset;
             }
             if (deeper != null) {
                 deeper.endColumn(i, false);

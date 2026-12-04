@@ -16,7 +16,8 @@ final class MenuModal extends DiyModal {
 
     MenuModal(BlockMenuSkin skin, Font font, Component title, Component body, BooleanSupplier firstEnabled,
               Runnable dismiss, Button... buttons) {
-        super(panel(skin), font, MenuAccent.heading(title.getString()), body, firstEnabled, dismiss, buttons);
+        super(panel(skin), font, title, body, firstEnabled, dismiss, buttons);
+        animatedHeading();
     }
 
     private static DiyModal.Panel panel(BlockMenuSkin skin) {

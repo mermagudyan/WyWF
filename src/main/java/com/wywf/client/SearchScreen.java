@@ -204,7 +204,8 @@ public final class SearchScreen extends Screen {
                     && parsedQuery.error() == null && parsedQuery.ignoredWords().isEmpty()) {
                 try {
                     historyKey = SearchHistoryContext.key(parentScreen, parsedQuery, config);
-                    historyReview = SearchHistoryContext.store().findReview(historyKey, parsedQuery);
+                    historyReview = SearchHistoryContext.store().findReview(historyKey, parsedQuery,
+                            SearchHistoryContext.canReuseVerification(parentScreen));
                     history = historyReview.candidates();
                     if (placeArea != null) history = history.stream()
                             .filter(result -> placeArea.contains(result.centerX, result.centerZ)).toList();

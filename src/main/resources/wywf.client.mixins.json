@@ -17,6 +17,7 @@
     "PreviewWorldListMixin",
     "SelectWorldMapMixin",
     "PreviewGenerationMixin",
+    "PreviewChunkTicketAccess",
     "PreviewLevelTickMixin"
   ],
   "injectors": {

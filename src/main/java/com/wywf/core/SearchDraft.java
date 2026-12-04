@@ -130,6 +130,10 @@ public final class SearchDraft {
 
         public SearchConfig.SearchCenter searchCenter() { return searchCenter; }
 
+        public boolean availableFor(Collection<Target> catalog) {
+            return Arrays.stream(targets).allMatch(target -> catalog.contains(Target.CATALOG.get(target.name())));
+        }
+
         private static PresetTarget pick(String name, int radius) {
                         return pick(name, radius, Double.NaN);
         }
@@ -174,7 +178,7 @@ public final class SearchDraft {
         }
     }
 
-    private record Snapshot(List<Placement> placements, QueryLogic.Op logic, SearchConfig.SearchCenter requiredCenter) {}
+    private record Snapshot(List<Placement> placements, Set<Target> lockedMarkers, QueryLogic.Op logic, SearchConfig.SearchCenter requiredCenter) {}
 
     private final List<Placement> placements = new ArrayList<>();
     private final List<Snapshot> history = new ArrayList<>();
@@ -285,6 +289,7 @@ public final class SearchDraft {
         if (placement(target).isEmpty()) return;
         remember();
         placements.removeIf(p -> p.target().equals(target));
+        lockedMarkers.remove(target);
         if (placements.isEmpty()) requiredCenter = null;
     }
 
@@ -293,6 +298,7 @@ public final class SearchDraft {
         if (placements.isEmpty()) return;
         remember();
         placements.clear();
+        lockedMarkers.clear();
         requiredCenter = null;
     }
 
@@ -306,6 +312,7 @@ public final class SearchDraft {
         endMove();
         remember();
         placements.clear();
+        lockedMarkers.clear();
         requiredCenter = preset.searchCenter();
         for (int i = 0; i < preset.targets.length; i++) {
             var target = preset.targets[i];
@@ -400,12 +407,14 @@ public final class SearchDraft {
     }
 
     private Snapshot snapshot() {
-        return new Snapshot(List.copyOf(placements), logic, requiredCenter);
+        return new Snapshot(List.copyOf(placements), Set.copyOf(lockedMarkers), logic, requiredCenter);
     }
 
     private void restore(Snapshot snapshot) {
         placements.clear();
         placements.addAll(snapshot.placements());
+        lockedMarkers.clear();
+        lockedMarkers.addAll(snapshot.lockedMarkers());
         logic = snapshot.logic();
         requiredCenter = snapshot.requiredCenter();
     }

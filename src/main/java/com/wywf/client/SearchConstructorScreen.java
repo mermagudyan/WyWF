@@ -269,8 +269,15 @@ public final class SearchConstructorScreen extends Screen {
         if(paintedMap!=null&&regionResult!=null)sketch.upload(paintedMap.width(),paintedMap.height(),regionResult.pixels());
         if(tab==2){
             if(settings==null)settings=new ConstructorSettings(config);
-            settings.bounds(left, 47, sideW, height - 92, draft.requiredSearchCenter());
+            int settingsBottom = height - 95;
+            settings.bounds(left, 47, sideW, settingsBottom, draft.requiredSearchCenter());
             settings.widgets().forEach(this::addWidget);
+            addRenderableWidget(DiyVanillaButton.builder(label("restore_settings"), button -> {
+                config = SearchConfig.defaults();
+                ConfigStore.save(config);
+                settings = new ConstructorSettings(config);
+                rebuildWidgets();
+            }).bounds(left, settingsBottom, sideW - 8, 16).build());
         }
         if (targetEditor != null) targetEditor.bounds(width, height);
         addRenderableWidget(DiyVanillaButton.builder(MapTexts.label(borders ? "borders_on" : "borders_off"), b -> {
@@ -329,6 +336,7 @@ public final class SearchConstructorScreen extends Screen {
         presetWidth = width;
         presetBottom = Math.max(top + 1, height - 98);
         for (var preset : SearchDraft.Preset.values()) {
+            if (!preset.availableFor(catalog)) continue;
             var title = label("preset." + preset.name().toLowerCase(Locale.ROOT));
             var button = DiyVanillaButton.builder(title, ignored -> {
                 draft.preset(preset);
@@ -501,7 +509,7 @@ public final class SearchConstructorScreen extends Screen {
         ParsedQuery compiled = manualQuery == null ? draft.query(config.queryLanguage())
                 : new com.wywf.core.QueryParser(new KeywordDictionary(config.queryLanguage())).parse(query);
         if (manualQuery != null) {
-            var corrections = DidYouMeanScreen.findCorrections(compiled.ignoredWords());
+            var corrections = DidYouMeanScreen.findCorrections(compiled.ignoredWords(), new KeywordDictionary(config.queryLanguage()));
             if (!corrections.isEmpty()) {
                 Minecraft.getInstance().setScreenAndShow(new DidYouMeanScreen(
                         this, query, corrections, compiled.error() == null && !compiled.isEmpty(),
@@ -510,7 +518,7 @@ public final class SearchConstructorScreen extends Screen {
             }
             if (compiled.error() != null || compiled.isEmpty()) {
                 Minecraft.getInstance().setScreenAndShow(new QuerySyntaxScreen(
-                        this, compiled, corrected -> acceptManualQuery(corrected, find)));
+                        this, compiled, config.queryLanguage(), corrected -> acceptManualQuery(corrected, find)));
                 return;
             }
         }
@@ -522,7 +530,7 @@ public final class SearchConstructorScreen extends Screen {
         ParsedQuery parsed = new com.wywf.core.QueryParser(new KeywordDictionary(config.queryLanguage())).parse(query);
         if (parsed.error() != null || parsed.isEmpty()) {
             Minecraft.getInstance().setScreenAndShow(new QuerySyntaxScreen(
-                    this, parsed, corrected -> acceptManualQuery(corrected, find)));
+                    this, parsed, config.queryLanguage(), corrected -> acceptManualQuery(corrected, find)));
             return;
         }
         finishSubmit(query, parsed, find);
