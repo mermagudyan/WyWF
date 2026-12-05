@@ -124,7 +124,10 @@ final class CandidateCard extends AbstractWidget {
     }
 
     @Override
-    protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    protected void extractWidgetRenderState(GuiGraphicsExtractor g) {
+        int mouseX = g.mouseX();
+        int mouseY = g.mouseY();
+        float partialTick = g.partialTicks();
         long now = System.nanoTime();
         float elapsed = lastPaint == 0 ? 1 : Math.min(1, (now - lastPaint) / 140_000_000f);
         lastPaint = now;

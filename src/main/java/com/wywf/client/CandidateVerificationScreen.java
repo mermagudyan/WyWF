@@ -103,7 +103,10 @@ final class CandidateVerificationScreen extends Screen {
         minecraft.setScreenAndShow(parent);
     }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = g.mouseX();
+        int mouseY = g.mouseY();
+        float tick = g.partialTicks();
         MenuBands.draw(g, width, height, 45, height - 40);
         int center = width / 2;
         g.centeredText(font, title, center, 12, 0xFFFFFFFF);
@@ -115,6 +118,6 @@ final class CandidateVerificationScreen extends Screen {
             g.centeredText(font, session == null || session.summary().status() == VerificationSummary.Status.BOOTING
                     ? ResultTexts.label("verify_start") : MapTexts.label("verify_working"), center, height / 2 + 13, 0xFFD5DEE3);
         }
-        super.extractRenderState(g, mouseX, mouseY, tick);
+        super.extractRenderState(g);
     }
 }

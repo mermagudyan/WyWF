@@ -242,7 +242,7 @@ public final class ReliefBlocks {
 
     private static boolean hasWater(BlockState state) {
         var fluid = state.getFluidState();
-        return Fluids.WATER.isSame(fluid.getType()) || fluid.is(FluidTags.WATER);
+        return fluid.is(FluidTags.WATER);
     }
 
     private static ReliefTile caveTile(int x, int z, int cut, int bottom, int ceiling, BlockGetter level,
@@ -336,7 +336,7 @@ public final class ReliefBlocks {
         var fluid = state.getFluidState();
         var mapColor = state.getMapColor(level, pos);
         int fallback;
-        if (Fluids.LAVA.isSame(fluid.getType()) || fluid.is(FluidTags.LAVA)) fallback = BlockMapColors.LAVA;
+        if (fluid.is(FluidTags.LAVA)) fallback = BlockMapColors.LAVA;
         else if (mapColor != MapColor.NONE) fallback = 0xFF000000 | mapColor.col;
         else fallback = state.getCollisionShape(level, pos).isEmpty() ? 0 : 0xFF929CA3;
         var selector = palette.tints.computeIfAbsent(state, entry -> {

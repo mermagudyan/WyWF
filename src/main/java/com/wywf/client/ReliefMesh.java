@@ -208,8 +208,12 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                         }
                         for (int d = 0; d < neighbors.length; d++) {
                             var neighbor = neighbors[d];
-                            if (neighbor == null) continue;
                             int nx = x + SIDE_X[d], nz = z + SIDE_Z[d];
+                            if (neighbor == null) {
+                                if (nx >= 0 && nx < side && nz >= 0 && nz < side)
+                                    face(faces, nz * side + nx, y, opposite(SIDE_FACES[d]), ReliefTile.CAVE_SHADOW);
+                                continue;
+                            }
                             if (neighbor.belowSample(columns[d], y) || distance == ReliefOpenAir.CAVE_FOG_DISTANCE
                                     && caveEnd(neighbor, columns[d], nx, y, nz, openAir))
                                 face(faces, nz * side + nx, y, opposite(SIDE_FACES[d]), ReliefTile.CAVE_SHADOW);

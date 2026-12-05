@@ -38,7 +38,10 @@ public final class QuerySyntaxScreen extends Screen {
                 .bounds(width / 2 - 120, height - 30, 240, 20).build());
     }
     @Override public void onClose() { Minecraft.getInstance().setScreenAndShow(parent); }
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int x = g.mouseX();
+        int y = g.mouseY();
+        float delta = g.partialTicks();
         g.centeredText(font, title, width / 2, 20, 0xFFFFFFFF);
         g.centeredText(font, font.plainSubstrByWidth(query.raw(), width - 30), width / 2, 47, 0xFFE3D7AD);
         var detail = query.error() == null ? MapTexts.label("query_error_help") : net.minecraft.network.chat.Component.literal(query.error());
@@ -50,6 +53,6 @@ public final class QuerySyntaxScreen extends Screen {
         }
         if (suggestion != null && yDetail + font.lineHeight + 8 < height - 60)
             g.centeredText(font, font.plainSubstrByWidth(suggestion, width - 30), width / 2, yDetail + 8, 0xFF9CCA9A);
-        super.extractRenderState(g, x, y, delta);
+        super.extractRenderState(g);
     }
 }

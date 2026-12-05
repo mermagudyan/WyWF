@@ -374,7 +374,10 @@ public final class CandidateReviewScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = g.mouseX();
+        int mouseY = g.mouseY();
+        float partialTick = g.partialTicks();
         MenuBands.draw(g, width, height, 55, height - 86);
         var count = review.candidates().size();
         centered(g, ResultTexts.text("title_count", count), 10, 0xFFFFFFFF);
@@ -401,7 +404,7 @@ public final class CandidateReviewScreen extends Screen {
         centered(g, selected, height - 80, 0xFFDDEADD);
         g.centeredText(font, ResultTexts.text("page", page + 1, grid.pages(review.candidates().size())),
                 69, height - 54, 0xFFFFFFFF);
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
+        super.extractRenderState(g);
     }
 
     private String verificationStatus() {

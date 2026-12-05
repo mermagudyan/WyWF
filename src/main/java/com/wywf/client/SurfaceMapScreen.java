@@ -15,7 +15,7 @@ import net.minecraft.client.gui.components.tabs.TabManager;
 import net.minecraft.client.gui.layouts.FrameLayout;
 import net.minecraft.client.gui.layouts.Layout;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -117,7 +117,7 @@ public final class SurfaceMapScreen extends Screen {
             tabs.add(new MapTab(View.TERRAIN, MapTexts.label("live_terrain")));
         }
         var chosen = tabs.stream().filter(candidate -> candidate.view() == tab).findFirst().orElseThrow();
-        navigation = addRenderableWidget(ClientPlatform.navigation(manager, width, tabs.toArray(MapTab[]::new)));
+        navigation = addRenderableWidget(ClientPlatform.navigation(manager, width, tabs.toArray(MapTab[]::new), MapTab::getTabTitle));
         navigation.selectTab(tabs.indexOf(chosen), false);
         header = navigation.getRectangle().height();
         top = header + 6;
@@ -242,13 +242,13 @@ public final class SurfaceMapScreen extends Screen {
             b.setMessage(contrastLabel());
             dirty = true;
         }).bounds(width / 2 + 3, row, w, 20).build();
-        contrast.visible = layer == SurfaceColors.Layer.CLIMATE && session.surface() != null;
+        contrast.setVisible(layer == SurfaceColors.Layer.CLIMATE && session.surface() != null);
         addRenderableWidget(DiyVanillaButton.builder(terrainLabel(), b -> {
             terrainIndex = (terrainIndex + 1) % count;
             layer = TERRAIN[terrainIndex];
             dirty = true;
             rebuildWidgets();
-        }).bounds(contrast.visible ? width / 2 - w - 3 : (width - w) / 2, row, w, 20).build());
+        }).bounds(contrast.isVisible() ? width / 2 - w - 3 : (width - w) / 2, row, w, 20).build());
         addRenderableWidget(contrast);
     }
 
@@ -518,9 +518,12 @@ public final class SurfaceMapScreen extends Screen {
         Minecraft.getInstance().setScreenAndShow(parent);
     }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX();
+        int my = g.mouseY();
+        float tick = g.partialTicks();
         MenuBands.draw(g, width, height, header, footer);
-        g.blit(RenderPipelines.GUI_TEXTURED, CreateWorldScreen.TAB_HEADER_BACKGROUND,
+        g.blit(GuiPipeline.TEXTURED, CreateWorldScreen.TAB_HEADER_BACKGROUND,
                 0, 0, 0, 0, width, header, 16, 16);
         String caption = MapTexts.text("surface_seed", session.result().seed);
         if (tab == View.GENERAL) {
@@ -628,7 +631,7 @@ public final class SurfaceMapScreen extends Screen {
         String label = dimension == com.wywf.core.DimensionSpace.OVERWORLD ? centerLabel() : null;
         overview.drawMarkers(g, label);
         if (label != null) overview.drawCross(g, label);
-        super.extractRenderState(g, mx, my, tick);
+        super.extractRenderState(g);
         if (context != null) context.draw(g, mx, my);
     }
 }

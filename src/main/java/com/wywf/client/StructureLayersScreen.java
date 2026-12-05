@@ -80,14 +80,17 @@ final class StructureLayersScreen extends Screen {
         }).bounds(x+48,navY,214,20).build());
         addRenderableWidget(DiyVanillaButton.builder(ResultTexts.label("back"), b -> onClose()).bounds(x + 48, height - 31, 214, 20).build());
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX();
+        int my = g.mouseY();
+        float tick = g.partialTicks();
         g.fill(0, 0, width, height, 0xED172126);
         g.centeredText(font, title, width / 2, 13, 0xFFFFFFFF);
         int hy=helpY;for(var line:help.subList(0,Math.min(3,help.size()))){
             g.text(font,line,(width-font.width(line))/2,hy,0xFFBBD0D8);
             hy+=font.lineHeight;
         }
-        super.extractRenderState(g, mx, my, tick);
+        super.extractRenderState(g);
     }
     @Override public void onClose() { Minecraft.getInstance().setScreenAndShow(parent); }
 }

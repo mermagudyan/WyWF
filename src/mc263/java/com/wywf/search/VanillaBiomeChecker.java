@@ -8,6 +8,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
 
+import com.wywf.core.DimensionSpace;
 import com.wywf.core.Modifier;
 
 import java.util.*;
@@ -23,12 +24,7 @@ public final class VanillaBiomeChecker implements BiomeChecker {
 
     private static final BiomeField EMPTY = new BiomeField(SURFACE_Y >> 2, new int[0], new int[0], new ResourceKey[0]);
 
-    // Cave biomes exist only below surface: sample at depth
-    private static final Map<String, Integer> UNDERGROUND_BIOME_Y = Map.of(
-            "minecraft:deep_dark", -50,
-            "minecraft:lush_caves", -50,
-            "minecraft:dripstone_caves", -50,
-            "minecraft:sulfur_caves", -50);
+    private static final int UNDERGROUND_Y = -50;
 
     // Cave biomes: near always, far except sulfur_caves (near-only); never "right here"
     private static boolean undergroundNearOnly(String biomeId) {
@@ -36,7 +32,7 @@ public final class VanillaBiomeChecker implements BiomeChecker {
     }
 
     public boolean isUnderground(String biomeId) {
-        return UNDERGROUND_BIOME_Y.containsKey(biomeId);
+        return DimensionSpace.isCaveBiome(biomeId);
     }
 
     private final Map<String, ResourceKey<Biome>> keyCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -64,14 +60,11 @@ public final class VanillaBiomeChecker implements BiomeChecker {
     }
 
     private static boolean isUndergroundY(int quartY) {
-        for (int y : UNDERGROUND_BIOME_Y.values()) {
-            if ((y >> 2) == quartY) return true;
-        }
-        return false;
+        return (UNDERGROUND_Y >> 2) == quartY;
     }
 
     public int quartYFor(String biomeId) {
-        return UNDERGROUND_BIOME_Y.getOrDefault(biomeId, SURFACE_Y) >> 2;
+        return (isUnderground(biomeId) ? UNDERGROUND_Y : SURFACE_Y) >> 2;
     }
 
     // Surface quart-Y shared by structure-biome checks
@@ -140,6 +133,10 @@ public final class VanillaBiomeChecker implements BiomeChecker {
         Map.entry("minecraft:windswept_gravelly_hills", 131),
         Map.entry("minecraft:ice_spikes", 140)
     );
+
+    static boolean nativeKnowsBiome(String biomeId) {
+        return CUBIOMES_BIOME_MAP.containsKey(biomeId);
+    }
 
     private static final Map<ResourceKey<Biome>, Integer> CUBIOMES_KEY_MAP = new HashMap<>();
     private static final Map<Integer, ResourceKey<Biome>> CUBIOMES_ID_MAP = new HashMap<>();
@@ -333,7 +330,7 @@ public final class VanillaBiomeChecker implements BiomeChecker {
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 boolean match = false;
-                if (CubiomesBridge.isActive()) {
+                if (CUBIOMES_KEY_MAP.containsKey(undergroundKey) && CubiomesBridge.isActive()) {
                     int biomeId = CubiomesBridge.getBiomeAt((centerChunkX + dx) << 4, surfaceBlockY, (centerChunkZ + dz) << 4);
                     if (biomeId >= 0) {
                         Integer expected = CUBIOMES_KEY_MAP.get(undergroundKey);
@@ -358,6 +355,12 @@ public final class VanillaBiomeChecker implements BiomeChecker {
     @Override
     public BiomeField sampleField(WorldContext ctx, int centerX, int centerZ,
                                    int quartY, int radiusChunks, int stepChunks) {
+        return sampleField(ctx, centerX, centerZ, quartY, radiusChunks, stepChunks, true);
+    }
+
+    BiomeField sampleField(WorldContext ctx, int centerX, int centerZ,
+                           int quartY, int radiusChunks, int stepChunks, boolean nativeRepresentable) {
+        boolean useNative = nativeRepresentable && CubiomesBridge.isActive();
         int centerChunkX = centerX >> 4;
         int centerChunkZ = centerZ >> 4;
         int step = Math.max(1, stepChunks);
@@ -377,7 +380,7 @@ public final class VanillaBiomeChecker implements BiomeChecker {
 
         // Whole grid in one roundtrip when native is on (same order + mapping as below)
         int[] bulkIds = null;
-        if (CubiomesBridge.isActive()) {
+        if (useNative) {
             bulkIds = new int[count];
             int got = CubiomesBridge.sampleBiomeGrid(blockY, centerChunkX, centerChunkZ, radiusChunks, step, bulkIds);
             if (got != count) bulkIds = null; // size drift or error: per-point fallback
@@ -392,7 +395,7 @@ public final class VanillaBiomeChecker implements BiomeChecker {
 
                 if (bulkIds != null) {
                     keys[i] = CUBIOMES_ID_MAP.get(bulkIds[i]);
-                } else if (CubiomesBridge.isActive()) {
+                } else if (useNative) {
                     int biomeId = CubiomesBridge.getBiomeAt(cx << 4, blockY, cz << 4);
                     keys[i] = CUBIOMES_ID_MAP.get(biomeId);
                 } else {

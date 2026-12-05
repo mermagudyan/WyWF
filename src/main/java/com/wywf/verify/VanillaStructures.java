@@ -39,7 +39,7 @@ final class VanillaStructures {
             for (var entry : chunk.getAllStarts().entrySet()) {
                 String actual = registry.getKey(entry.getKey()).toString();
                 var start = entry.getValue();
-                if (!targets.contains(actual) || !start.isValid() || start.getPieces().isEmpty()) continue;
+                if (!targets.contains(actual) || start.getPieces().isEmpty()) continue;
                 var box = start.getBoundingBox();
                 double distance = TargetDistance.footprint(cx, cz, box.minX(), box.minZ(), box.maxX(), box.maxZ());
                 if (distance > radius) continue;
@@ -114,7 +114,7 @@ final class VanillaStructures {
             for (var entry : chunk.getAllStarts().entrySet()) {
                 String actual = registry.getKey(entry.getKey()).toString();
                 var start = entry.getValue();
-                if (!targets.contains(actual) || !start.isValid() || start.getPieces().isEmpty()) continue;
+                if (!targets.contains(actual) || start.getPieces().isEmpty()) continue;
                 var box = start.getBoundingBox();
                 if (TargetDistance.footprint(centerX, centerZ, box.minX(), box.minZ(), box.maxX(), box.maxZ()) > radius)
                     continue;

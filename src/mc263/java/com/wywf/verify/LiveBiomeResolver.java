@@ -6,7 +6,7 @@ import net.minecraft.world.level.biome.*;
 interface LiveBiomeResolver {
     Holder<Biome> get(int x, int y, int z);
     static LiveBiomeResolver create(BiomeSource source, Climate.Sampler sampler) {
-        BiomeResolver resolver = source.createResolver(sampler);
+        NoiseBiomeResolver resolver = source.createResolver(sampler);
         return resolver::getNoiseBiome;
     }
 }

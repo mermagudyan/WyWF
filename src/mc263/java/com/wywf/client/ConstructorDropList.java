@@ -14,6 +14,16 @@ final class ConstructorDropList extends DiyDropdown {
         workshopPalette();
     }
 
+    void structureIcons(java.util.function.IntFunction<String> idAt) {
+        optionIcons((graphics, index, x, y) -> {
+            String id = idAt.apply(index);
+            if (!StructureIcons.draw(graphics, id, x, y)) {
+                var icon = SearchConstructorScreen.icon(id);
+                if (icon != null) MenuItemIcon.draw(graphics, icon, x, y);
+            }
+        });
+    }
+
     void biomeIcons(java.util.function.IntFunction<String> idAt) {
         optionIcons((graphics, index, x, y) -> BiomeIcons.draw(graphics, idAt.apply(index), x, y));
     }

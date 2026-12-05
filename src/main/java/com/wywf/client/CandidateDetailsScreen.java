@@ -140,7 +140,10 @@ final class CandidateDetailsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = g.mouseX();
+        int mouseY = g.mouseY();
+        float partialTick = g.partialTicks();
         MenuBands.draw(g, width, height, 43, height - 86);
         g.centeredText(font, title, width / 2, 10, 0xFFFFFFFF);
         g.centeredText(font, ResultTexts.label("seed", result.seed), width / 2, 28, 0xFFDDEADD);
@@ -150,6 +153,6 @@ final class CandidateDetailsScreen extends Screen {
         g.centeredText(font, System.currentTimeMillis() < copiedUntil ? ResultTexts.text("copied_short")
                 : ResultTexts.text("rows", offset + 1, Math.min(offset + visibleRows, lines.size()), lines.size()),
                 width / 2, height - 54, 0xFFFFFFFF);
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
+        super.extractRenderState(g);
     }
 }

@@ -34,7 +34,7 @@ final class ReusableTerrainSampler {
 
     void reseed(long seed) {
         if (seeded && seed == currentSeed) return;
-        RandomState state = RandomState.create(noises, seed, settings);
+        RandomState state = RandomState.createForTesting(noises, seed, settings);
         SamplerContext ctx = SamplerContext.builder().enableCaches().build();
         finalBound = state.getSampler(settings.noiseRouter().finalDensity()).bind(ctx);
         columnBuffer = DensityBuffer.createUnpooled(sizeY);

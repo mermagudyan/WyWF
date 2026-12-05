@@ -95,7 +95,10 @@ public final class SearchAdviceScreen extends Screen {
 
     @Override public void onClose() { Minecraft.getInstance().setScreenAndShow(placeSearch == null ? parent : placeSearch); }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX();
+        int my = g.mouseY();
+        float tick = g.partialTicks();
         BlockMenuSkin.panel(g, skin, 8, 4, width - 16, height - 8, 0xFF9FBF91, 0xFFD9BA86);
         g.centeredText(font, MenuAccent.heading(title.getString()), width / 2, 10, 0xFFFFFFFF);
         int y = 27;
@@ -110,6 +113,6 @@ public final class SearchAdviceScreen extends Screen {
             g.text(font, font.plainSubstrByWidth(detail, width - 24), 12, contentTop()+23+(i % count)*40, 0xFFCEDDE2);
         }
         if (report.advice().isEmpty()) g.text(font, MapTexts.label("advice_none"), 12, 80, 0xFFE5CD94);
-        super.extractRenderState(g, mx, my, tick);
+        super.extractRenderState(g);
     }
 }

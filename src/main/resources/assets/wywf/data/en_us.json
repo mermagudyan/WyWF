@@ -298,6 +298,12 @@
     "dripstone",
     "stalactite caves"
   ],
+  "wywf.synonym.biome.minecraft:ice_caves": [
+    "ice caves",
+    "ice cave",
+    "frozen caves",
+    "frozen cave"
+  ],
   "wywf.synonym.biome.minecraft:sulfur_caves": [
     "sulfur caves",
     "sulfur cave",

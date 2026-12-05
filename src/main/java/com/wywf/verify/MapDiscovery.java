@@ -61,7 +61,7 @@ public final class MapDiscovery {
         for (var entry : chunk.getAllStarts().entrySet()) {
             var key = registry.getKey(entry.getKey());
             var start = entry.getValue();
-            if (key == null || !start.isValid() || start.getPieces().isEmpty()) continue;
+            if (key == null || start.getPieces().isEmpty()) continue;
             String actual = key.toString();
             if (!DICTIONARY.matchesStructureLayer(marker.id(), actual)) continue;
             int x = start.getChunkPos().getBlockX(8), z = start.getChunkPos().getBlockZ(8);

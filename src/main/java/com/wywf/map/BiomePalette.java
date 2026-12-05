@@ -54,6 +54,7 @@ public final class BiomePalette {
             case "dripstone_caves" -> 0x8E7863;
             case "deep_dark" -> 0x24505A;
             case "sulfur_caves" -> 0xB7AE58;
+            case "ice_caves" -> 0x9DD1F1;
             default -> 0x505050 | (id.hashCode() & 0x7F7F7F);
         };
     }

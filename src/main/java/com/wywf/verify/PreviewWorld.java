@@ -13,9 +13,7 @@ import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.RegistryLayer;
-import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.server.level.ChunkResult;
-import net.minecraft.server.level.Ticket;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -38,6 +36,7 @@ import java.util.function.Function;
 public final class PreviewWorld {
     private static final AtomicReference<Session> active = new AtomicReference<>();
     private static volatile Session booting;
+    private static final TicketType RELIEF_PAGE_TICKET = new TicketType(2L, TicketType.FLAG_LOADING);
     private static final CopyOnWriteArrayList<Session> retained = new CopyOnWriteArrayList<>();
     private static final ExecutorService GENERATION = Executors.newFixedThreadPool(2, runnable -> {
         Thread thread = new Thread(runnable, "WyWF-Preview-Generation");
@@ -247,7 +246,11 @@ public final class PreviewWorld {
         private PackRepository packs;
         private WorldStem stem;
         private volatile boolean cancelled, joined, joinPending, parked;
-        private record MapWork<T>(Callable<T> task, CompletableFuture<T> future) {}
+        private record MapWork<T>(java.util.concurrent.Callable<T> task, CompletableFuture<T> future, boolean relief) {
+            MapWork(java.util.concurrent.Callable<T> task, CompletableFuture<T> future) { this(task, future, false); }
+        }
+        private boolean runningRelief;
+        private long lastReliefCollection = System.nanoTime() - TimeUnit.SECONDS.toNanos(8);
         private final java.util.Queue<MapWork<?>> mapWork=new ConcurrentLinkedQueue<>();
         private final java.util.concurrent.atomic.AtomicBoolean mapBusy=new java.util.concurrent.atomic.AtomicBoolean();
         private final java.util.Map<String,VerifiedAnchor> discoveredAnchors=new ConcurrentHashMap<>();
@@ -312,51 +315,56 @@ public final class PreviewWorld {
                 var origins = request.missingByDistance(alreadySaved);
                 var cache = level.getChunkSource();
                 var requests = new ArrayDeque<CompletableFuture<ChunkResult<ChunkAccess>>>();
-                int levelForFull = ChunkLevel.byStatus(status);
-                // like the player's chunk loader, submit the region's tickets
-                // before propagating distance levels through the shared neighbors
-                for (var origin : origins) {
-                    if (future.isCancelled()) return List.of();
-                    int cx = origin.x() >> 4, cz = origin.z() >> 4;
-                    trackChunk(level, cx, cz, status);
-                    cache.addTicket(new Ticket(
-                            TicketType.UNKNOWN, levelForFull),
-                            new ChunkPos(cx, cz));
+                var ticketed = new ArrayList<ChunkPos>(origins.size());
+                try {
+                    // like the player's chunk loader, submit the region's tickets
+                    // before propagating distance levels through the shared neighbors
+                    for (var origin : origins) {
+                        if (future.isCancelled()) return List.of();
+                        int cx = origin.x() >> 4, cz = origin.z() >> 4;
+                        trackChunk(level, cx, cz, status);
+                        var position = new ChunkPos(cx, cz);
+                        cache.addTicketWithRadius(RELIEF_PAGE_TICKET, position, 0);
+                        ticketed.add(position);
+                    }
+                    if (!origins.isEmpty())
+                        ((PreviewChunkTicketAccess) cache).wywf_updateChunkTickets();
+                    for (var origin : origins)
+                        requests.addLast(((PreviewChunkTicketAccess) cache).wywf_requestChunk(
+                                origin.x() >> 4, origin.z() >> 4, status, false));
+                    for (var origin : origins) {
+                        if (future.isCancelled()) return List.of();
+                        int x = origin.x(), z = origin.z();
+                        var chunk = awaitChunk(cache, requests.removeFirst(), future::isCancelled)
+                                .orElseThrow(() -> new IllegalStateException("Chunk generation failed"));
+                        var neighbors = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<
+                                java.util.Optional<net.minecraft.world.level.chunk.ChunkAccess>>();
+                        int fog = request.dimension() == DimensionSpace.NETHER && request.containsFocus(x, z)
+                                ? MinecraftReliefFog.at(level, request.focus()) : 0;
+                        var tile = ReliefBlocks.tile(request.dimension(), x, z, slice, level.getMinY(), level.getMaxY() - 1, level,
+                                chunk::getBlockState, (wx, wz) -> chunk.getHeight(
+                                        net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15),
+                                (wx, wz) -> {
+                                    long key = SurfaceCache.key(wx >> 4, wz >> 4);
+                                    var neighbor = neighbors.get(key);
+                                    if (neighbor == null) {
+                                        neighbor = java.util.Optional.ofNullable(level.getChunkSource().getChunkNow(wx >> 4, wz >> 4));
+                                        neighbors.put(key, neighbor);
+                                    }
+                                    return neighbor.isEmpty() ? Integer.MIN_VALUE : neighbor.get().getHeight(
+                                            net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15);
+                                }, p -> level.getBiome(p).is(net.minecraft.tags.BiomeTags.IS_RIVER),
+                                p -> level.getBiome(p).unwrapKey()
+                                        .map(key -> com.wywf.map.WaterMap.tint(key.identifier().toString())).orElse(0xFF1B464E), fog);
+                        result.add(tile);
+                        partial.accept(List.of(tile));
+                    }
+                    return List.copyOf(result);
+                } finally {
+                    for (var position : ticketed) cache.removeTicketWithRadius(RELIEF_PAGE_TICKET, position, 0);
+                    if (!ticketed.isEmpty()) ((PreviewChunkTicketAccess) cache).wywf_updateChunkTickets();
                 }
-                if (!origins.isEmpty())
-                    ((PreviewChunkTicketAccess) cache).wywf_updateChunkTickets();
-                for (var origin : origins)
-                    requests.addLast(((PreviewChunkTicketAccess) cache).wywf_requestChunk(
-                            origin.x() >> 4, origin.z() >> 4, status, false));
-                for (var origin : origins) {
-                    if (future.isCancelled()) return List.of();
-                    int x = origin.x(), z = origin.z();
-                    var chunk = awaitChunk(cache, requests.removeFirst(), future::isCancelled)
-                            .orElseThrow(() -> new IllegalStateException("Chunk generation failed"));
-                    var neighbors = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<
-                            java.util.Optional<net.minecraft.world.level.chunk.ChunkAccess>>();
-                    int fog = request.dimension() == DimensionSpace.NETHER && request.containsFocus(x, z)
-                            ? MinecraftReliefFog.at(level, request.focus()) : 0;
-                    var tile = ReliefBlocks.tile(request.dimension(), x, z, slice, level.getMinY(), level.getMaxY() - 1, level,
-                            chunk::getBlockState, (wx, wz) -> chunk.getHeight(
-                                    net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15),
-                            (wx, wz) -> {
-                                long key = SurfaceCache.key(wx >> 4, wz >> 4);
-                                var neighbor = neighbors.get(key);
-                                if (neighbor == null) {
-                                    neighbor = java.util.Optional.ofNullable(level.getChunkSource().getChunkNow(wx >> 4, wz >> 4));
-                                    neighbors.put(key, neighbor);
-                                }
-                                return neighbor.isEmpty() ? Integer.MIN_VALUE : neighbor.get().getHeight(
-                                        net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15);
-                            }, p -> level.getBiome(p).is(net.minecraft.tags.BiomeTags.IS_RIVER),
-                            p -> level.getBiome(p).unwrapKey()
-                                    .map(key -> com.wywf.map.WaterMap.tint(key.identifier().toString())).orElse(0xFF1B464E), fog);
-                    result.add(tile);
-                    partial.accept(List.of(tile));
-                }
-                return List.copyOf(result);
-            }, future);
+            }, future, true);
             mapWork.add(work);
             future.whenComplete((tiles, error) -> { if (future.isCancelled()) mapWork.remove(work); });
             return future;
@@ -389,10 +397,9 @@ public final class PreviewWorld {
 
         private void drainMapWork() {
             try {
-                MapWork<?> job;
-                while (!cancelled && pendingSurface == null && (job = mapWork.poll()) != null) {
-                    if (!job.future().isCancelled()) runMap(job);
-                }
+                if (cancelled || pendingSurface != null) return;
+                var job = mapWork.poll();
+                if (job != null && !job.future().isCancelled()) runMap(job);
             } finally {
                 mapBusy.set(false);
                 if (pauseSurface && !surfaceBusy.get()) park();
@@ -400,11 +407,13 @@ public final class PreviewWorld {
         }
 
         private <T> void runMap(MapWork<T> job){
+            runningRelief = job.relief();
             try{
                 chunks.clear();
                 deadline=System.nanoTime()+90_000_000_000L;if(!job.future.isCancelled())job.future.complete(job.task.call());
             }
             catch(Exception error){job.future.completeExceptionally(error);}
+            finally { runningRelief = false; }
         }
         private volatile VerificationSummary summary = new VerificationSummary(VerificationSummary.Status.BOOTING,
                 0, 0, 0, List.of(), "");
@@ -642,7 +651,15 @@ public final class PreviewWorld {
             if (cancelled) throw new CancellationException("Verification cancelled");
             if (System.nanoTime() > deadline) throw new BudgetExceeded("Verification time budget reached");
             Runtime memory = Runtime.getRuntime();
-            if (memory.maxMemory() - memory.totalMemory() + memory.freeMemory() < 192L * 1024 * 1024)
+            long reserve = 192L * 1024 * 1024;
+            if (memory.maxMemory() - memory.totalMemory() + memory.freeMemory() >= reserve) return;
+            long now = System.nanoTime();
+            if (runningRelief && now - lastReliefCollection >= TimeUnit.SECONDS.toNanos(8)) {
+                lastReliefCollection = now;
+                // recheck the reserve after unreachable chunk and mesh data has been collected
+                memory.gc();
+            }
+            if (memory.maxMemory() - memory.totalMemory() + memory.freeMemory() < reserve)
                 throw new BudgetExceeded("Verification stopped to keep 192 MiB of Java heap headroom", true);
         }
 

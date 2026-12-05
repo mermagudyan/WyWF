@@ -2,14 +2,11 @@ package com.wywf.core;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 public final class QueryAdvisor {
     public enum Kind { WIDEN, REDUCE_COUNT, DROP, CONFLICT, CAVE, STRONGHOLD }
     public record Advice(Kind kind, String target, String before, String after, String query) {}
     public record Report(List<Advice> advice, boolean reviewBeforeSearch, boolean conflict) {}
-    private static final Set<String> CAVES = Set.of("minecraft:deep_dark", "minecraft:lush_caves",
-            "minecraft:dripstone_caves", "minecraft:sulfur_caves");
 
     public static Report inspect(ParsedQuery query, SearchConfig config) {
         if (query.hasAlternatives() || query.error() != null) return new Report(List.of(), false, false);
@@ -23,7 +20,7 @@ public final class QueryAdvisor {
             var term = terms.get(i);
             if(term.pinned)continue;
             if(proof.isPresent()&&proof.get().conditions().contains(term))add(suggestions,terms,i,null,Kind.CONFLICT);
-            if (term.modifier == Modifier.UNDER && CAVES.contains(term.canonical)) {
+            if (term.modifier == Modifier.UNDER && DimensionSpace.isCaveBiome(term.canonical)) {
                 add(suggestions, terms, i, range(term, 0, 200), Kind.CAVE);
             }
             if (term.canonical.equals("minecraft:stronghold") && config.searchCenter() == SearchConfig.SearchCenter.ORIGIN

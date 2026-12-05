@@ -31,7 +31,7 @@ final class MenuAccent {
     }
 
     static int[] modalColors(BlockMenuSkin skin) {
-        return skin == BlockMenuSkin.PRISMARINE ? new int[]{0xFF579C9D, 0xFFB5D7CD} : selectionColors();
+        return skin == BlockMenuSkin.PRISMARINE ? colors(0xFF579C9D, 0xFFB5D7CD) : selectionColors();
     }
 
     static Component conflictText(String text) { return DiyAccent.conflictText(text); }

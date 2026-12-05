@@ -87,13 +87,16 @@ final class LootAdviceScreen extends Screen {
         offset=Math.max(0,Math.min(Math.max(0,lines.size()-(height-105)/12),offset+(v>0?-3:3)));
         return true;
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX();
+        int my = g.mouseY();
+        float tick = g.partialTicks();
         MenuBands.draw(g,width,height,32,height-65);
         g.centeredText(font,title,width/2,12,0xFFFFFFFF);
         int rows=Math.max(1,(height-105)/12);
         for(int i=offset;i<Math.min(lines.size(),offset+rows);i++)g.text(font,lines.get(i),12,43+(i-offset)*12,0xFFFFD18A);
         g.text(font,font.plainSubstrByWidth(MapTexts.text("loot_bound_help"),width-24),12,height-53,0xFFDDDDDD);
-        super.extractRenderState(g,mx,my,tick);
+        super.extractRenderState(g);
     }
     @Override public void onClose() { edit.run(); }
 }

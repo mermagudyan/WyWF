@@ -17,8 +17,11 @@ public final class ClientPlatform {
         return state == null ? 0 : state.spin();
     }
 
-    static TabNavigationBar navigation(TabManager manager, int width, Tab[] tabs) {
-        var bar = MenuTabBar.builder(manager, width).addTabs(tabs).build();
+    static <T extends Tab> TabNavigationBar navigation(TabManager manager, int width, T[] tabs,
+                                                        java.util.function.Function<T, net.minecraft.network.chat.Component> title) {
+        var builder = MenuTabBar.builder(manager, width);
+        for (T tab : tabs) builder.addTab(title.apply(tab), tab);
+        var bar = builder.build();
         bar.arrangeElements(width);
         return bar;
     }

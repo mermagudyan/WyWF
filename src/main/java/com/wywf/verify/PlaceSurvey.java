@@ -88,7 +88,7 @@ public final class PlaceSurvey {
                         case VILLAGES -> {
                             for (var entry : chunk.getAllStarts().entrySet()) {
                                 String id = registry.getKey(entry.getKey()).toString();
-                                if (village(id) && entry.getValue().isValid() && request.area().contains(pos.getBlockX(8), pos.getBlockZ(8)))
+                                if (village(id) && !entry.getValue().getPieces().isEmpty() && request.area().contains(pos.getBlockX(8), pos.getBlockZ(8)))
                                     points.add(new Point(pos.getBlockX(8), Integer.MIN_VALUE, pos.getBlockZ(8), id));
                             }
                         }
@@ -125,7 +125,7 @@ public final class PlaceSurvey {
                         for (var start : chunk.getAllStarts().entrySet()) {
                             session.checkpoint();
                             String id = registry.getKey(start.getKey()).toString();
-                            if (village(id) && start.getValue().isValid() && area.contains(pos.getBlockX(8), pos.getBlockZ(8)))
+                            if (village(id) && !start.getValue().getPieces().isEmpty() && area.contains(pos.getBlockX(8), pos.getBlockZ(8)))
                                 villages.add(new Point(pos.getBlockX(8), Integer.MIN_VALUE, pos.getBlockZ(8), id));
                         }
                         checked++;

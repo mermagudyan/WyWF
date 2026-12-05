@@ -26,7 +26,6 @@ public final class WYWFClient implements ClientModInitializer {
         applyQueryLanguage(KeywordDictionary.Lang.AUTO);
         AuditLogger.enable();
         com.wywf.client.OnlineSearchBenchmark.install();
-        com.wywf.client.ReliefGpu.register();
         com.wywf.client.SearchHistoryPrompt.install();
         var mapCategory = net.minecraft.client.KeyMapping.Category.register(
                 net.minecraft.resources.Identifier.fromNamespaceAndPath("wywf", "controls"));

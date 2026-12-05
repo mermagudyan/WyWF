@@ -34,7 +34,7 @@ final class ReusableClimateSampler {
 
     void reseed(long seed) {
         if (seeded && seed == currentSeed) return;
-        state = RandomState.create(noises, seed, settings);
+        state = RandomState.createForTesting(noises, seed, settings);
         sampler = state.createClimateSampler(SamplerContext.builder().enableCaches().build());
         currentSeed = seed;
         seeded = true;

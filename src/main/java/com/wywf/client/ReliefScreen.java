@@ -169,7 +169,7 @@ final class ReliefScreen extends Screen {
                 sliderRadius, ReliefRadius.MIN, ReliefRadius.MAX, value -> {
                     sliderRadius = value;
                     radiusChangedAt = System.nanoTime();
-                }, value -> MapTexts.text("relief_radius", value));
+                }, value -> MapTexts.text("relief_radius", value * 2, value * 2));
         radiusSlider.setX(width - 12 - settingsWidth);
         radiusSlider.setY(13);
         addRenderableWidget(radiusSlider);
@@ -295,6 +295,7 @@ final class ReliefScreen extends Screen {
         while ((partial = partialPages.poll()) != null)
             if (partial.revision() == regionRevision) addTiles(partial.tiles());
         long now = System.nanoTime();
+        relieveGpuHeapPressure();
         if (now >= requestAt) {
             pageLoads.tick(now, offset -> pageLoaded(caveTiles, chunkSide, offset.x(), offset.z()),
                     this::requestPage, this::addTiles, this::reportPageFailure);
@@ -329,6 +330,23 @@ final class ReliefScreen extends Screen {
     private ReliefRequest reliefRequest(PageOffset offset) {
         return new ReliefRequest(dimension, originX + offset.x() * ReliefBlocks.SIZE,
                 originZ + offset.z() * ReliefBlocks.SIZE, loadedCut, new BlockPos(focusX, caveY, focusZ));
+    }
+
+    private void relieveGpuHeapPressure() {
+        if (gpu == null || !pageLoads.loading()) return;
+        Runtime heap = Runtime.getRuntime();
+        long remaining = heap.maxMemory() - (heap.totalMemory() - heap.freeMemory());
+        if (remaining >= 384L * 1024 * 1024) return;
+        WYWFClient.LOGGER.info("Relief switched to CPU to keep Java heap available for chunk generation");
+        try {
+            gpu.close();
+        } catch (RuntimeException | LinkageError error) {
+            WYWFClient.LOGGER.warn("Could not release GPU relief buffers", error);
+        }
+        gpu = null;
+        gpuAttempted = null;
+        if (gpuImage) hasImage = previousImage = gpuImage = false;
+        dirty = true;
     }
 
     private void reportPageFailure(PageOffset offset, Throwable error) {
@@ -684,7 +702,10 @@ final class ReliefScreen extends Screen {
         });
     }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = g.mouseX();
+        int mouseY = g.mouseY();
+        float tick = g.partialTicks();
         tickFrame();
         MenuBands.draw(g, width, height, mapTop - 4, footer);
         g.centeredText(font, title, width / 2, 9, 0xFFFFFFFF);
@@ -746,7 +767,7 @@ final class ReliefScreen extends Screen {
         String hint = MapTexts.text("relief_controls") + " · " + MapTexts.text("relief_menu_hint")
                 + " · " + MapTexts.text("relief_tiles", ready, caveTiles.length);
         g.centeredText(font, font.plainSubstrByWidth(hint, Math.max(1, width - 24)), width / 2, footer - 15, 0xFFFFFFFF);
-        super.extractRenderState(g, mouseX, mouseY, tick);
+        super.extractRenderState(g);
         dimensions.drawPopup(g, mouseX, mouseY, DIMENSION_LIST_HEIGHT, 1);
         if (context != null) context.draw(g, mouseX, mouseY);
     }
@@ -885,6 +906,7 @@ final class ReliefScreen extends Screen {
         var view = previousImage && lastProbe != null ? lastProbe : camera();
         var point = pointAt(mouseX, mouseY, view, view.revision() == regionRevision);
         var entries = new ArrayList<DiyContextMenu.Entry>();
+        entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_here"), () -> loadAround(point)));
         entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_go_back"), this::returnToView, !jumpHistory.isEmpty()));
         entries.add(new DiyContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
             minecraft.keyboardHandler.setClipboard((int)Math.floor(point.x()) + " "
@@ -895,7 +917,6 @@ final class ReliefScreen extends Screen {
             context = null;
             centerOn(point);
         }));
-        entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_here"), () -> loadAround(point)));
         if (!caves) {
             var biome = targets.nearestBiome(point.x(), point.z());
             if (biome != null) entries.add(new DiyContextMenu.Entry(MapTexts.label("relief_jump_biome", biome.name()), () -> jump(biome)));

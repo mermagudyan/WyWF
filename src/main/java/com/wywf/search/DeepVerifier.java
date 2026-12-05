@@ -242,7 +242,7 @@ public final class DeepVerifier {
         if (bc.isUnderground(b) && mod == Modifier.BETWEEN) {
             int qy = bc.quartYFor(b);
             int radius = (Math.max(1, term.betweenMax) + 15) / 16;
-            var field = bc.sampleField(ctx, cx, cz, qy, radius, bc.effectiveStep(qy, radius));
+            var field = bc.sampleField(ctx, cx, cz, qy, radius, bc.effectiveStep(qy, radius), VanillaBiomeChecker.nativeKnowsBiome(b));
             var key = bc.keyOf(b);
             int distance = key != null ? field.nearestDistanceBlocks(key, term.betweenMin, term.betweenMax) : -1;
             return distance >= 0 ? ok(rel(distance, Math.max(1, term.betweenMax))) : fail("cave distance range failed");
@@ -257,7 +257,7 @@ public final class DeepVerifier {
                     : effective == Modifier.NEVER ? biomeRadiusChunks
                     : effective == Modifier.IN ? (IN_BLOCKS + 15) / 16 : (NEAR_BLOCKS + 15) / 16;
             int step = bc.effectiveStep(qy, rad);
-            var f = bc.sampleField(ctx, cx, cz, qy, rad, step);
+            var f = bc.sampleField(ctx, cx, cz, qy, rad, step, VanillaBiomeChecker.nativeKnowsBiome(b));
             boolean pass = bc.evalUnderground(f, b, effective, NEAR_BLOCKS, FAR_MIN, FAR_MAX, ctx, cx, cz);
             return pass ? ok(0.25) : fail("cave biome condition failed");
         }

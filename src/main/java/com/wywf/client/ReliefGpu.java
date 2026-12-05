@@ -5,10 +5,6 @@ import com.wywf.core.DimensionSpace;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 public interface ReliefGpu extends AutoCloseable {
-    static void register() {
-        PlatformReliefGpu.register();
-    }
-
     static boolean available() {
         return PlatformReliefGpu.available();
     }

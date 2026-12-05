@@ -24,6 +24,8 @@ import java.util.*;
 import java.util.function.Consumer;
 
 public final class SearchConstructorScreen extends Screen {
+    private static final int ACTION_DIVIDER_OFFSET = 35;
+    private static final int PROMPT_HEIGHT = 20;
     private final CreateWorldScreen worldCreator;
     private final Screen backScreen;
     private ConstructorSettings settings;
@@ -145,7 +147,7 @@ public final class SearchConstructorScreen extends Screen {
             if (unsavedPrompt != null)
                 navigation.selectTab(tab, false);
         }, selected -> {});
-        navigation = addRenderableWidget(ClientPlatform.navigation(manager, width, tabs));
+        navigation = addRenderableWidget(ClientPlatform.navigation(manager, width, tabs, ConstructorTab::getTabTitle));
         navigation.selectTab(tab, false);
 
     }
@@ -153,7 +155,7 @@ public final class SearchConstructorScreen extends Screen {
     @Override
     protected void extractMenuBackground(GuiGraphicsExtractor g) {
         int header = navigation == null ? 24 : navigation.getRectangle().height();
-        g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, CreateWorldScreen.TAB_HEADER_BACKGROUND,
+        g.blit(net.minecraft.client.gui.GuiPipeline.TEXTURED, CreateWorldScreen.TAB_HEADER_BACKGROUND,
                 0, 0, 0, 0, width, header, 16, 16);
         extractMenuBackground(g, 0, header, width, height);
     }
@@ -188,6 +190,7 @@ public final class SearchConstructorScreen extends Screen {
                     font, index -> addTarget(structureTargets.get(index)), this::openList).popupLimits(top, height - 42);
             biomes = new ConstructorDropList(left, top + 50, sideW, text("biomes"), List.of(), -1,
                     font, index -> addTarget(biomeTargets.get(index)), this::openList).popupLimits(top, height - 42);
+            structures.structureIcons(index -> structureTargets.get(index).canonical());
             biomes.biomeIcons(index -> biomeTargets.get(index).canonical());
             refreshLists();
             search.setResponder(value -> {
@@ -209,10 +212,14 @@ public final class SearchConstructorScreen extends Screen {
         addRenderableWidget(undo);
         Button clear = DiyVanillaButton.builder(label("clear"), b -> {
             draft.clear();
+            manualQuery = null;
+            if (worldCreator != null) {
+                WorldCreator.applySearchCenter(worldCreator, "", null);
+                writeSeedInput("");
+            }
             rebuildWidgets();
         })
                 .bounds(left + sideW / 3, top + 78, sideW / 3 - 2, 20).build();
-        clear.active = !draft.isEmpty();
         addRenderableWidget(clear);
         }
         addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("structures_short"), b ->
@@ -296,7 +303,8 @@ public final class SearchConstructorScreen extends Screen {
             rebuildWidgets();
         }).bounds(canvasX+(Math.max(24,(canvasW-8)/3)+4)*2,height-91,Math.max(24,canvasW-(Math.max(24,(canvasW-8)/3)+4)*2),16).build());
         int restoreWidth = font.width("↺") + 16;
-        prompt = new EditBox(font, 12, height - 66, width - 28 - restoreWidth, 20, label("prompt"));
+        int promptTop = height - ACTION_DIVIDER_OFFSET - PROMPT_HEIGHT - 4;
+        prompt = new EditBox(font, 12, promptTop, width - 28 - restoreWidth, PROMPT_HEIGHT, label("prompt"));
         prompt.setMaxLength(20000);
         generatedQuery = draft.compile(config.queryLanguage());
         prompt.setValue(manualQuery == null ? generatedQuery : manualQuery);
@@ -312,7 +320,7 @@ public final class SearchConstructorScreen extends Screen {
         Button restore = DiyVanillaButton.builder(Component.literal("↺"), b -> {
             manualQuery = null;
             updateGeneratedPrompt();
-        }).bounds(width - 12 - restoreWidth, height - 66, restoreWidth, 20)
+        }).bounds(width - 12 - restoreWidth, promptTop, restoreWidth, PROMPT_HEIGHT)
                 .tooltip(Tooltip.create(MapTexts.label("marker_query_restore"))).build();
         Runnable updateActions = () -> {
             apply.active = find.active = !prompt.getValue().isBlank();
@@ -374,15 +382,18 @@ public final class SearchConstructorScreen extends Screen {
             var button = presetButtons.get(i);
             int y = presetTop + i * 24 - presetScroll;
             button.setY(y);
-            button.visible = y + button.getHeight() > presetTop && y < presetBottom;
+            button.setVisible(y + button.getHeight() > presetTop && y < presetBottom);
         }
     }
 
     private void drawPresets(GuiGraphicsExtractor graphics, int mx, int my, float tick) {
         if (presetButtons.isEmpty()) return;
         graphics.enableScissor(presetX, presetTop, presetX + presetWidth, presetBottom);
-        for (var button : presetButtons)
-            if (button.visible) button.extractRenderState(graphics, mx, overPresets(mx, my) ? my : -1, tick);
+        for (var button : presetButtons) {
+            if (!button.isVisible()) continue;
+            if (overPresets(mx, my)) button.extractRenderState(graphics);
+            else graphics.extractWithoutMouse(() -> button.extractRenderState(graphics));
+        }
         graphics.disableScissor();
         if (maxPresetScroll() > 0) {
             int edge = presetX + presetWidth;
@@ -411,6 +422,10 @@ public final class SearchConstructorScreen extends Screen {
 
     private void addTarget(SearchDraft.Target target) {
         dimension = DimensionSpace.of(target.canonical());
+        if (DimensionSpace.isCaveBiome(target.canonical())) {
+            caves = true;
+            temperature = false;
+        }
         long existing = draft.placements().stream().filter(p -> p.target().canonical().equals(target.canonical())).count();
         double distance = Math.log((target.equals(SearchDraft.Target.STRONGHOLD) ? 3008 : 200) / 64.0) / Math.log(64);
         double angle = Math.floorMod(target.canonical().hashCode(), 360) * Math.PI / 180 + existing * Math.PI / 6;
@@ -457,9 +472,9 @@ public final class SearchConstructorScreen extends Screen {
             Button marker = markers.get(i);
             int size = marker.getWidth();
             int half = size / 2;
-            marker.visible = DimensionSpace.of(placement.target().canonical()) == dimension
+            marker.setVisible(DimensionSpace.of(placement.target().canonical()) == dimension
                     && x >= canvasX + half && x < canvasX + canvasW - half
-                    && y >= canvasY + half && y < canvasY + canvasH - half;
+                    && y >= canvasY + half && y < canvasY + canvasH - half);
             int[] slot = markerSlot(x - half, y - half, size, i);
             marker.setX(slot[0]);
             marker.setY(slot[1]);
@@ -488,7 +503,7 @@ public final class SearchConstructorScreen extends Screen {
                             && Math.abs(py + size / 2 - (centerY + 8)) < 9 + size / 2;
                     for (int j = 0; j < index && !occupied; j++) {
                         Button previous = markers.get(j);
-                        if (!previous.visible) continue;
+                        if (!previous.isVisible()) continue;
                         int left = previous.getX(), top = previous.getY();
                         occupied = px < left + previous.getWidth() + 2 && px + size + 2 > left
                                 && py < top + previous.getHeight() + 2 && py + size + 2 > top;
@@ -548,11 +563,15 @@ public final class SearchConstructorScreen extends Screen {
         }
     }
 
+    private void writeSeedInput(String value) {
+        seedWriter.accept(value);
+        worldCreator.getUiState().setSeed(value);
+    }
+
     private void finishSubmit(String query, ParsedQuery compiled, boolean find) {
         SearchConfig.SearchCenter center = compiled.place() == null ? draft.requiredSearchCenter() : null;
         WorldCreator.applySearchCenter(worldCreator, query, center);
-        seedWriter.accept(query);
-        worldCreator.getUiState().setSeed(query);
+        writeSeedInput(query);
         if (!find) {
             releaseMap();
             Minecraft.getInstance().setScreenAndShow(worldCreator);
@@ -575,7 +594,7 @@ public final class SearchConstructorScreen extends Screen {
             if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
                 for (int i = markers.size() - 1; i >= 0; i--) {
                     var marker = markers.get(i);
-                    if (!marker.visible || !marker.isMouseOver(event.x(), event.y())) continue;
+                    if (!marker.isVisible() || !marker.isMouseOver(event.x(), event.y())) continue;
                     details(markerPlacements.get(i).target(), event.x(), event.y());
                     return true;
                 }
@@ -610,7 +629,7 @@ public final class SearchConstructorScreen extends Screen {
             if (headerClick) return true;
         }
         for (int i = markers.size() - 1; i >= 0; i--) {
-            if (!markers.get(i).visible || !markers.get(i).isMouseOver(event.x(), event.y())) continue;
+            if (!markers.get(i).isVisible() || !markers.get(i).isMouseOver(event.x(), event.y())) continue;
             SearchDraft.Placement placement = markerPlacements.get(i);
             if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
                 details(placement.target(), event.x(), event.y());
@@ -729,12 +748,15 @@ public final class SearchConstructorScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mouseX = g.mouseX();
+        int mouseY = g.mouseY();
+        float partialTick = g.partialTicks();
         int overlayMouseX=mouseX,overlayMouseY=mouseY;
         if(unsavedPrompt!=null){mouseX=-10000;mouseY=-10000;}
         advanceMapZoom();
-        g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, Screen.FOOTER_SEPARATOR,
-                0, height - 35, 0, 0, width, 2, 32, 2);
+        g.blit(net.minecraft.client.gui.GuiPipeline.TEXTURED, Screen.FOOTER_SEPARATOR,
+                0, height - ACTION_DIVIDER_OFFSET, 0, 0, width, 2, 32, 2);
 
         String seedCaption = MapTexts.text(adaptation.searching() ? "fitting_seed" : illustrative
                 ? temperature ? "illustrated_heat" : "illustrated_seed" : "real_example", exampleSeed);
@@ -759,10 +781,10 @@ public final class SearchConstructorScreen extends Screen {
                 + (caves && dimension == DimensionSpace.OVERWORLD ? " · Y=-50" : "");
         g.text(font, font.plainSubstrByWidth(info, canvasW), canvasX, height - 106, 0xFFFFFFFF);
         g.text(font, MapTexts.label(manualQuery == null ? "seed_query_map" : "seed_query_manual"),
-                12, height - 78, 0xFFFFFFFF);
+                12, prompt.getY() - font.lineHeight - 3, 0xFFFFFFFF);
         for (int i = 0; i < markers.size(); i++) {
             Button marker = markers.get(i);
-            if (!marker.visible) continue;
+            if (!marker.isVisible()) continue;
             int[] point = anchors.get(i);
             if (marker.isMouseOver(point[0], point[1])) continue;
             int x = marker.getX() + marker.getWidth() / 2;
@@ -771,16 +793,16 @@ public final class SearchConstructorScreen extends Screen {
             g.fill(x, Math.min(point[1], y), x + 1, Math.max(point[1], y) + 1, 0xFFBAC9CF);
             g.fill(point[0] - 1, point[1] - 1, point[0] + 2, point[1] + 2, 0xFFE6EFF2);
         }
-        super.extractRenderState(g, mouseX, mouseY, partialTick);
+        super.extractRenderState(g);
         drawPresets(g, mouseX, mouseY, partialTick);
         if(tab==2&&settings!=null)settings.draw(g,mouseX,mouseY,partialTick);
         for (int i = 0; i < markers.size(); i++) {
             Button marker = markers.get(i);
-            if (!marker.visible) continue;
+            if (!marker.isVisible()) continue;
             SearchDraft.Target target = markerPlacements.get(i).target();
             if (target.category() == KeywordDictionary.Category.BIOME) {
                 BiomeIcons.draw(g, target.canonical(), marker.getX() + 2, marker.getY() + 2, BiomeIcons.MAP_SIZE);
-            } else {
+            } else if (!StructureIcons.draw(g, target.canonical(), marker.getX() + 2, marker.getY() + 2)) {
                 Item icon = icon(target);
                 if (icon != null) {
                     MenuItemIcon.draw(g, icon, marker.getX() + 2, marker.getY() + 2);
@@ -949,6 +971,11 @@ public final class SearchConstructorScreen extends Screen {
         if (id.contains("village")) return Items.VILLAGER_SPAWN_EGG;
         return switch (id) {
             case "minecraft:stronghold" -> Items.ENDER_EYE;
+            case "minecraft:mansion" -> Items.TOTEM_OF_UNDYING;
+            case "minecraft:fortress" -> Items.BLAZE_ROD;
+            case "minecraft:bastion", "minecraft:bastion_remnant" -> Items.GILDED_BLACKSTONE;
+            case "minecraft:trial_chambers" -> Items.TRIAL_KEY;
+            case "minecraft:buried_treasure" -> Items.CHEST;
             case "wywf:slime_chunk" -> Items.SLIME_BALL;
             case "wywf:lava_pool" -> Items.LAVA_BUCKET;
             case "wywf:amethyst_geode" -> Items.AMETHYST_SHARD;
