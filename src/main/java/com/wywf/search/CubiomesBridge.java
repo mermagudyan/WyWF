@@ -1,6 +1,7 @@
 package com.wywf.search;
 
 import com.sun.jna.*;
+import com.wywf.core.WyWFDebug;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -15,7 +16,7 @@ public final class CubiomesBridge {
     private static volatile com.wywf.core.SearchConfig.NativeMode nativeMode = com.wywf.core.SearchConfig.NativeMode.AUTO;
     private static final ThreadLocal<com.wywf.core.SearchConfig.NativeMode> threadMode = new ThreadLocal<>();
 
-    // MC slot follows the running game, unknown versions round down
+    // MC slot follows the running game, slot values follow biomes.h in the bundled cubiomes fork
     private static final int MC_1_21_1 = 26;
     private static final int MC_1_21_3 = 27;
     private static final int MC_1_21_4 = 28;
@@ -23,6 +24,10 @@ public final class CubiomesBridge {
     private static final int MC_1_21_6 = 30;
     private static final int MC_1_21_9 = 31;
     private static final int MC_1_21_11 = 32;
+    private static final int MC_26_1 = 33;
+    private static final int MC_26_2 = 34;
+    private static final int MC_26_3 = 35;
+    private static final int MC_26_4 = 36;
     private static volatile int resolvedSlot = -1;
 
     public static int mcSlot() {
@@ -44,39 +49,34 @@ public final class CubiomesBridge {
     }
 
     static int resolveSlot(String version) {
-        int minor = -1;
+        String[] parts = version.split("[.\\-+]");
         try {
-            String[] p = version.split("[.\\-]");
-            if (p.length >= 3 && p[0].equals("1") && p[1].equals("21")) minor = Integer.parseInt(p[2]);
-        } catch (Throwable ignored) {
+            if (parts.length >= 2 && parts[0].equals("1") && parts[1].equals("21")) {
+                int patch = parts.length >= 3 ? Integer.parseInt(parts[2]) : 0;
+                if (patch <= 1) return MC_1_21_1;
+                if (patch <= 3) return MC_1_21_3;
+                if (patch == 4) return MC_1_21_4;
+                if (patch == 5) return MC_1_21_5;
+                if (patch <= 8) return MC_1_21_6;
+                if (patch <= 10) return MC_1_21_9;
+                return MC_1_21_11;
+            }
+            if (parts.length >= 2 && parts[0].equals("26")) {
+                int minor = Integer.parseInt(parts[1]);
+                if (minor <= 1) return MC_26_1;
+                if (minor == 2) return MC_26_2;
+                return minor == 3 ? MC_26_3 : MC_26_4;
+            }
+        } catch (NumberFormatException ignored) {
+            // use the compiled game version when no Fabric game container is present
         }
-        int slot;
-        if (minor < 0) {
-            slot = MC_1_21_11;
-            LOGGER.warn("[CubiomesBridge] unknown game version '{}', assuming newest slot {}", version, slot);
-        } else if (minor <= 2) {
-            slot = MC_1_21_1;
-        } else if (minor == 3) {
-            slot = MC_1_21_3;
-        } else if (minor == 4) {
-            slot = MC_1_21_4;
-        } else if (minor == 5) {
-            slot = MC_1_21_5;
-        } else if (minor <= 8) {
-            slot = MC_1_21_6;
-        } else if (minor <= 10) {
-            slot = MC_1_21_9;
-        } else {
-            slot = MC_1_21_11;
-            if (minor > 11) LOGGER.warn("[CubiomesBridge] game {} newer than known slots, using {}", version, slot);
-        }
-        return slot;
+        LOGGER.warn("[CubiomesBridge] unknown game version '{}', using slot {}", version, MC_1_21_11);
+        return MC_1_21_11;
     }
     public static final int DIM_OVERWORLD = 0;
     public static final int DIM_NETHER = -1;
 
-    // No mapApproxHeight binding by design, heights come from MC columns
-    // and the nether has no single surface height anyway
+    // No mapApproxHeight binding by design, nether has no single surface
 
     public interface NativeLib extends Library {
         Pointer wywf_createGenerator(int mc, int flags);
@@ -97,10 +97,17 @@ public final class CubiomesBridge {
     static {
         try {
             Path tempLib = loadNativeLibrary();
-            System.load(tempLib.toAbsolutePath().toString());
-            lib = Native.load(tempLib.toAbsolutePath().toString(), NativeLib.class);
+            String nativePath = tempLib.toAbsolutePath().toString();
+            var library = NativeLibrary.getInstance(nativePath);
+            try {
+                for (var method : NativeLib.class.getDeclaredMethods()) library.getFunction(method.getName());
+                lib = Native.load(nativePath, NativeLib.class);
+            } catch (RuntimeException | LinkageError incompatible) {
+                library.close();
+                throw incompatible;
+            }
             available = true;
-            LOGGER.info("[CubiomesBridge] Native library loaded from {}", tempLib);
+            if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] Native library loaded from {}", tempLib);
         } catch (Throwable t) {
             LOGGER.info("[CubiomesBridge] Not available: {}: {}", t.getClass().getSimpleName(), t.getMessage());
             available = false;
@@ -110,36 +117,43 @@ public final class CubiomesBridge {
     private static Path loadNativeLibrary() throws IOException {
         String os = System.getProperty("os.name").toLowerCase();
         String libName = os.contains("win") ? "wywf_native.dll" : "libwywf_native.so";
-        // Extract into the GAME directory (canonical FabricLoader.getGameDir()),
-        // never the shared TEMP dir: TEMP files get locked by antivirus / dead
-        // processes and break every subsequent launch.
+        byte[] bytes = readNativeResource(libName);
+        String hash = hashNativeLibrary(bytes);
+        int extension = libName.lastIndexOf('.');
+        String fileName = libName.substring(0, extension) + "-" + hash + libName.substring(extension);
         Path cacheDir = gameDir().resolve("wywf_cache");
         Files.createDirectories(cacheDir);
-        Path target = cacheDir.resolve(libName);
+        Path target = cacheDir.resolve(fileName);
+        if (sameBytes(target, bytes)) return target;
 
-        byte[] expected = readNativeResource(libName);
-
-        // Reuse an existing extraction when it matches by size (avoids rewriting
-        // a file another game instance may still have mapped).
-        if (Files.exists(target) && Files.size(target) == expected.length) {
-            return target;
-        }
-
-        // Write to a unique temp file first, then atomically move onto target.
-        Path tmp = cacheDir.resolve(libName + "." + ProcessHandle.current().pid() + ".tmp");
-        Files.write(tmp, expected);
+        Path temp = Files.createTempFile(cacheDir, "cubiomes-", ".tmp");
         try {
+            Files.write(temp, bytes);
             try {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException amnse) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException raced) {
+                if (!sameBytes(target, bytes)) throw raced;
             }
-        } catch (IOException locked) {
-            // Target held by another process: load our own private copy instead.
-            LOGGER.warn("[CubiomesBridge] target locked ({}), loading private copy {}", locked.toString(), tmp.getFileName());
-            return tmp;
+            return target;
+        } finally {
+            Files.deleteIfExists(temp);
         }
-        return target;
+    }
+
+    private static boolean sameBytes(Path path, byte[] bytes) throws IOException {
+        return Files.isRegularFile(path) && Files.size(path) == bytes.length
+                && java.util.Arrays.equals(Files.readAllBytes(path), bytes);
+    }
+
+    private static String hashNativeLibrary(byte[] bytes) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
     }
 
     // Game dir via Fabric, else process CWD
@@ -151,126 +165,15 @@ public final class CubiomesBridge {
         }
     }
 
-    private static void dumpDiagnostics(String libName) {
-        try {
-            StringBuilder sb = new StringBuilder("[CubiomesBridge] native lookup failed. cwd=")
-                    .append(Paths.get("").toAbsolutePath())
-                    .append(", gameDir=").append(gameDir());
-            Object containerObj = net.fabricmc.loader.api.FabricLoader.getInstance()
-                    .getModContainer("wywf").orElse(null);
-            if (containerObj instanceof net.fabricmc.loader.api.ModContainer mc) {
-                java.util.List<java.nio.file.Path> roots = null;
-                try {
-                    roots = (java.util.List<java.nio.file.Path>) mc.getClass()
-                            .getMethod("getRootPaths").invoke(mc);
-                } catch (Throwable notPresent) { }
-                sb.append(", containerRoots=").append(roots != null ? roots : mc.getRoot());
-            } else {
-                sb.append(", container=null");
-            }
-            LOGGER.warn(sb.toString());
-            Path modsDir = gameDir().resolve("mods");
-            if (java.nio.file.Files.isDirectory(modsDir)) {
-                try (java.nio.file.DirectoryStream<Path> ds =
-                             java.nio.file.Files.newDirectoryStream(modsDir)) {
-                    for (Path p : ds) {
-                        if (p.getFileName().toString().toLowerCase().contains("wywf")) {
-                            LOGGER.warn("[CubiomesBridge]   mods entry: {} ({} bytes)", p.getFileName(),
-                                    java.nio.file.Files.size(p));
-                        }
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            LOGGER.warn("[CubiomesBridge] diagnostics themselves failed: {}", t.toString());
-        }
-    }
-
-    // Packaged native lib via classloaders, container roots, natives/ or straight from mods/*.jar
     private static byte[] readNativeResource(String libName) throws IOException {
-        // 1) absolute + relative through our own class
-        try (InputStream s = CubiomesBridge.class.getResourceAsStream("/" + libName)) {
-            if (s != null) return s.readAllBytes();
-        } catch (IOException ignored) { }
-        try (InputStream s = CubiomesBridge.class.getResourceAsStream(libName)) {
-            if (s != null) return s.readAllBytes();
-        } catch (IOException ignored) { }
-
-        // 2) context / bridge classloaders
-        ClassLoader[] loaders = {
-                Thread.currentThread().getContextClassLoader(),
-                CubiomesBridge.class.getClassLoader(),
-                CubiomesBridge.class.getClassLoader() != null
-                        ? CubiomesBridge.class.getClassLoader().getParent() : null
-        };
-        for (ClassLoader cl : loaders) {
-            if (cl == null) continue;
-            for (String name : new String[]{libName, "natives/" + libName}) {
-                try (InputStream s = cl.getResourceAsStream(name)) {
-                    if (s != null) return s.readAllBytes();
-                } catch (IOException ignored) { }
-            }
+        String bundled = "natives/" + libName;
+        var mod = net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("wywf");
+        var owned = mod.flatMap(container -> container.findPath(bundled));
+        if (owned.isPresent()) return Files.readAllBytes(owned.get());
+        try (InputStream resource = CubiomesBridge.class.getResourceAsStream("/" + bundled)) {
+            if (resource != null) return resource.readAllBytes();
         }
-
-        // 3) Fabric ModContainer — enumerate ALL roots (container may merge
-        //    several sources; getRootPath alone returns an arbitrary one).
-        try {
-            Object containerObj = net.fabricmc.loader.api.FabricLoader.getInstance()
-                    .getModContainer("wywf").orElse(null);
-            if (containerObj instanceof net.fabricmc.loader.api.ModContainer mc) {
-                java.util.List<java.nio.file.Path> roots = null;
-                try {
-                    roots = (java.util.List<java.nio.file.Path>) mc.getClass()
-                            .getMethod("getRootPaths").invoke(mc);
-                } catch (Throwable notPresent) { }
-                if (roots == null || roots.isEmpty()) {
-                    java.nio.file.Path single = mc.getRoot();
-                    roots = single == null ? java.util.List.of() : java.util.List.of(single);
-                }
-                for (java.nio.file.Path root : roots) {
-                    for (String name : new String[]{libName, "natives/" + libName}) {
-                        java.nio.file.Path p = root.resolve(name);
-                        if (java.nio.file.Files.exists(p)) {
-                            LOGGER.info("[CubiomesBridge] native found via container root: {}", p);
-                            return java.nio.file.Files.readAllBytes(p);
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) { }
-
-        // 4) dev-mode fallback: natives folder next to the project
-        Path local = Paths.get("").toAbsolutePath().resolve("natives").resolve(libName);
-        if (java.nio.file.Files.exists(local)) {
-            return java.nio.file.Files.readAllBytes(local);
-        }
-
-        // 5) Last resort: read the packaged library straight out of every jar
-        //    in ./mods with a plain ZipFile — bypasses every classloader quirk.
-        Path cwd = Paths.get("").toAbsolutePath();
-        Path[] modDirs = { gameDir().resolve("mods"), cwd.resolve("mods") };
-        for (Path modsDir : modDirs) {
-            if (!java.nio.file.Files.isDirectory(modsDir)) continue;
-            try (java.nio.file.DirectoryStream<Path> ds =
-                         java.nio.file.Files.newDirectoryStream(modsDir, "*.jar")) {
-                for (Path jar : ds) {
-                    try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(jar.toFile())) {
-                        java.util.zip.ZipEntry e = zf.getEntry(libName);
-                        if (e == null) e = zf.getEntry("natives/" + libName);
-                        if (e != null) {
-                            LOGGER.info("[CubiomesBridge] native pulled straight from {}", jar);
-                            try (InputStream s = zf.getInputStream(e)) {
-                                return s.readAllBytes();
-                            }
-                        }
-                    } catch (IOException ignored) { }
-                }
-            } catch (IOException ignored) { }
-        }
-
-        dumpDiagnostics(libName);
-        throw new FileNotFoundException(
-                "Native library '" + libName + "' not reachable via classloaders, mod container or mods/*.jar");
+        throw new FileNotFoundException("Missing WyWF resource " + bundled);
     }
 
     public static boolean isAvailable() { return available; }
@@ -308,7 +211,7 @@ public final class CubiomesBridge {
     private static final ThreadLocal<Pointer> GENERATOR = ThreadLocal.withInitial(() -> {
         if (lib == null) return null;
         Pointer g = lib.wywf_createGenerator(mcSlot(), 0);
-        LOGGER.info("[CubiomesBridge] Created generator mc={} at {}", mcSlot(), g);
+        if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] Created generator mc={} at {}", mcSlot(), g);
         return g;
     });
 
@@ -325,12 +228,9 @@ public final class CubiomesBridge {
     private static final ThreadLocal<int[]> SCRATCH_Z = ThreadLocal.withInitial(() -> new int[1]);
     private static final ThreadLocal<byte[]> SCRATCH_RAW = ThreadLocal.withInitial(() -> new byte[64]);
 
-    // Sulfur-cave surface veto (xpple/cubiomes#19): a surface-structure
-    // candidate with sulfur as its surface biome never generates in game
-    // while native viability still says yes. Underground structures
-    // (13/15/25) and the nether are exempt, sulfur deep below is harmless
+    // Sulfur-surface veto for xpple/cubiomes#19, underground and nether exempt
     private static final java.util.Set<Integer> SULFUR_VETO_STRUCTS =
-            java.util.Set.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 24);
+            java.util.Set.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 24, 26);
     private static final int SULFUR_CAVES_ID = 187;
     private static final int SURFACE_Y = 64;
 
@@ -422,6 +322,20 @@ public final class CubiomesBridge {
         return false;
     }
 
+    private static Pointer viabilityGenerator(int dimension, long seed) {
+        boolean nether = dimension == DIM_NETHER;
+        Pointer generator = (nether ? GENERATOR_NETHER : GENERATOR).get();
+        markUsed();
+        if (nether) {
+            long[] cell = NETHER_SEED.get();
+            if (cell[0] != seed) {
+                lib.wywf_applySeed(generator, DIM_NETHER, seed);
+                cell[0] = seed;
+            }
+        }
+        return generator;
+    }
+
     public static boolean isViableStructurePos(int structType, int x, int z) {
         return isViableStructurePos(structType, DIM_OVERWORLD, 0, x, z, 0);
     }
@@ -435,19 +349,7 @@ public final class CubiomesBridge {
     public static boolean isViableStructurePos(int structType, int dim, long seed, int x, int z, int variantFlags) {
         if (lib == null) return false;
         try {
-            Pointer g;
-            if (dim == DIM_NETHER) {
-                g = GENERATOR_NETHER.get();
-                markUsed();
-                long[] cell = NETHER_SEED.get();
-                if (cell[0] != seed) {
-                    lib.wywf_applySeed(g, DIM_NETHER, seed);
-                    cell[0] = seed;
-                }
-            } else {
-                g = GENERATOR.get();
-                markUsed();
-            }
+            Pointer g = viabilityGenerator(dim, seed);
             boolean ok = lib.wywf_isViableStructurePos(structType, g, x, z, variantFlags) != 0;
             if (ok && sulfurVeto(structType, dim, g, x, z)) return false;
             return ok;
@@ -560,19 +462,7 @@ public final class CubiomesBridge {
     public static boolean[] viableMany(int structType, int dim, long seed, int[] xs, int[] zs, int n, int variantFlags) {
         if (lib == null || n <= 0) return null;
         try {
-            Pointer g;
-            if (dim == DIM_NETHER) {
-                g = GENERATOR_NETHER.get();
-                markUsed();
-                long[] cell = NETHER_SEED.get();
-                if (cell[0] != seed) {
-                    lib.wywf_applySeed(g, DIM_NETHER, seed);
-                    cell[0] = seed;
-                }
-            } else {
-                g = GENERATOR.get();
-                markUsed();
-            }
+            Pointer g = viabilityGenerator(dim, seed);
             byte[] out = rawBuffer(n);
             lib.wywf_isViableMany(g, structType, xs, zs, n, variantFlags, out);
             boolean[] res = new boolean[n];

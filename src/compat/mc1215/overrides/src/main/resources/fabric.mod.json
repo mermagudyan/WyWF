@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "wywf",
+  "version": "${version}",
+  "name": "What you Want to Find",
+  "description": "Find seeds by biome, structure and spawn conditions, then explore candidates on 2D and 3D maps.",
+  "authors": [
+    "mermagudyan"
+  ],
+  "contact": {
+    "homepage": "https://www.curseforge.com/minecraft/mc-mods/wywf",
+    "sources": "https://github.com/mermagudyan/WyWF",
+    "issues": "https://github.com/mermagudyan/WyWF/issues"
+  },
+  "license": "Apache-2.0",
+  "icon": "assets/wywf/icon.png",
+  "environment": "client",
+  "accessWidener": "wywf.accesswidener",
+  "entrypoints": {
+    "client": [
+      "com.wywf.WYWFClient"
+    ],
+    "modmenu": [
+      "com.wywf.client.ModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    "wywf.mixins.json",
+    "wywf.client.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${min_loader_version}",
+    "minecraft": "1.21.5",
+    "java": ">=21",
+    "fabric-api": "*",
+    "diylib": ">=0.1.0"
+  },
+  "suggests": {
+    "modmenu": "*"
+  },
+  "custom": {
+    "modmenu": {
+      "links": {
+        "modmenu.curseforge": "https://www.curseforge.com/minecraft/mc-mods/wywf",
+        "modmenu.modrinth": "https://modrinth.com/mod/wywf",
+        "modmenu.discord": "https://discord.gg/Y26ez5Vf7v"
+      }
+    }
+  }
+}

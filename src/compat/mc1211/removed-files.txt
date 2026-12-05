@@ -1,0 +1,2 @@
+gradlew
+src/test/java/com/wywf/client/ReliefTargetsDiscoveryTest.java

@@ -26,7 +26,7 @@ public final class KeywordDictionary {
         MODIFIER
     }
 
-    /** Which synonym file(s) to load. AUTO merges EN + RU with a collision check. */
+    // Which synonym file(s) to load. AUTO merges EN + RU with a collision check
     public enum Lang {
         EN,
         RU,
@@ -57,7 +57,6 @@ public final class KeywordDictionary {
 
     private final Map<String, List<String>> variants = new HashMap<>();
 
-    private final Map<String, String> variantToBase = new HashMap<>();
 
     private volatile List<String> sortedKeys = List.of();
 
@@ -71,13 +70,14 @@ public final class KeywordDictionary {
 
     public KeywordDictionary(Lang lang) {
         load(lang);
+        registerModifier("AT", "at", "by", "у");
+        registerModifier("EXACTLY", "exactly", "ровно");
+        registerModifier("AT_LEAST", "at_least", "минимум");
+        registerModifier("AT_MOST", "at_most", "максимум");
         rebuildIndex();
     }
 
-    /** Loads the synonym file(s) for the given language. EN is always the base /
-     *  fallback: if the chosen language's file is missing or fails to parse, EN is
-     *  used instead (never an error to the player). AUTO merges EN + the chosen
-     *  secondary language, throwing on a duplicate synonym across files. */
+    // Loads synonym file(s). EN is always the base/fallback, never an error to the player
     private void load(Lang lang) {
         boolean loadedAny = false;
 
@@ -86,7 +86,7 @@ public final class KeywordDictionary {
         } else if (lang == Lang.RU) {
             loadedAny = loadFile("assets/wywf/data/ru_ru.json");
             if (!loadedAny) loadedAny = loadFile("assets/wywf/data/en_us.json");
-        } else { // AUTO
+        } else {
             loadedAny |= loadFile("assets/wywf/data/en_us.json");
             loadedAny |= loadFile("assets/wywf/data/ru_ru.json");
         }
@@ -97,7 +97,7 @@ public final class KeywordDictionary {
         }
     }
 
-    /** @return true if the file was found and parsed. */
+    // True when the file was found and parsed
     private boolean loadFile(String resource) {
         InputStream in = KeywordDictionary.class.getClassLoader().getResourceAsStream(resource);
         if (in == null) return false;
@@ -114,9 +114,6 @@ public final class KeywordDictionary {
                         if (v.isJsonPrimitive()) list.add(v.getAsString());
                     }
                     variants.put(generic, List.copyOf(list));
-                    for (String v : list) {
-                        variantToBase.putIfAbsent(v, generic);
-                    }
                     continue;
                 }
                 if (!key.startsWith("wywf.synonym.")) continue;
@@ -135,6 +132,9 @@ public final class KeywordDictionary {
                 if (cat.equals("modifier")) canonical = canonical.toUpperCase(Locale.ROOT);
                 Category category = categoryOf(cat);
                 if (category == null) continue;
+                if (category == Category.BIOME || category == Category.STRUCTURE || category == Category.SPAWN || category == Category.OBJECT) {
+                    registerSynonym(canonical, canonical, category);
+                }
                 if (!e.getValue().isJsonArray()) continue;
                 for (JsonElement syn : e.getValue().getAsJsonArray()) {
                     if (!syn.isJsonPrimitive()) continue;
@@ -148,7 +148,7 @@ public final class KeywordDictionary {
         }
     }
 
-    /** Splits "wywf.synonym.<cat>.<canonical>" into [cat, canonical]. */
+    // Splits "wywf.synonym.<cat>.<canonical>" into [cat, canonical]
     private static List<String> splitKey(String key) {
         // key = wywf.synonym.modifier.near  -> [modifier, near]
         // key = wywf.synonym.biome.minecraft:plains -> [biome, minecraft:plains]
@@ -176,11 +176,13 @@ public final class KeywordDictionary {
         Objects.requireNonNull(entry, "entry");
         entries.put(entry.canonical, entry);
 
-        synonymToCanonical.put(entry.canonical.toLowerCase(Locale.ROOT), entry.canonical);
+        String canonicalKey = entry.canonical.toLowerCase(Locale.ROOT);
+        synonymToCanonical.put(canonicalKey, entry.canonical);
+
         if (entry.category == Category.MODIFIER) {
-            modifierCanonical.put(entry.canonical.toLowerCase(Locale.ROOT), entry.canonical);
+            modifierCanonical.put(canonicalKey, entry.canonical);
         } else if (entry.category == Category.SPAWN_TRIGGER) {
-            spawnTriggers.add(entry.canonical.toLowerCase(Locale.ROOT));
+            spawnTriggers.add(canonicalKey);
         }
 
         if (entry.displayName != null && !entry.displayName.isBlank()) {
@@ -226,51 +228,34 @@ public final class KeywordDictionary {
     }
 
     public int matchAt(String text, int start, String[] outCanonical) {
-
-        List<String> keys = sortedKeys;
-        for (String key : keys) {
-            int len = key.length();
-            if (start + len > text.length()) continue;
-            boolean ok = true;
-            for (int i = 0; i < len; i++) {
-                if (text.charAt(start + i) != key.charAt(i)) { ok = false; break; }
-            }
-            if (ok) {
-
-                int next = start + len;
-                if (next < text.length()) {
-                    char c = text.charAt(next);
-                    if (Character.isLetter(c) || c == '-' || c == '_' || c == '.') continue;
-                }
-                if (isSpawnKey(key)) continue;
-                if (isModifierKey(key)) continue;
-                if (isSpawnTriggerKey(key)) continue;
-                outCanonical[0] = synonymToCanonical.get(key);
-                return len;
-            }
-        }
-        return 0;
+        return matchAt(text, start, outCanonical, sortedKeys, false);
     }
 
-    /** Matches only {@link Category#SPAWN} (block) keywords. Used when a spawn trigger precedes the word. */
+    // block keywords are used after a spawn trigger
     public int matchBlockAt(String text, int start, String[] outCanonical) {
-        List<String> keys = blockSortedKeys;
+        return matchAt(text, start, outCanonical, blockSortedKeys, true);
+    }
+
+    private int matchAt(String text, int start, String[] outCanonical, List<String> keys, boolean blocksOnly) {
         for (String key : keys) {
             int len = key.length();
             if (start + len > text.length()) continue;
-            boolean ok = true;
+            boolean matches = true;
             for (int i = 0; i < len; i++) {
-                if (text.charAt(start + i) != key.charAt(i)) { ok = false; break; }
-            }
-            if (ok) {
-                int next = start + len;
-                if (next < text.length()) {
-                    char c = text.charAt(next);
-                    if (Character.isLetter(c) || c == '-' || c == '_' || c == '.') continue;
+                if (text.charAt(start + i) != key.charAt(i)) {
+                    matches = false;
+                    break;
                 }
-                outCanonical[0] = synonymToCanonical.get(key);
-                return len;
             }
+            if (!matches) continue;
+            int next = start + len;
+            if (next < text.length()) {
+                char c = text.charAt(next);
+                if (Character.isLetter(c) || c == '-' || c == '_' || c == '.') continue;
+            }
+            if (!blocksOnly && (isSpawnKey(key) || isModifierKey(key) || isSpawnTriggerKey(key))) continue;
+            outCanonical[0] = synonymToCanonical.get(key);
+            return len;
         }
         return 0;
     }
@@ -300,11 +285,12 @@ public final class KeywordDictionary {
     }
 
     public List<String> getVariants(String canonical) {
-        List<String> v = variants.get(canonical);
-        if (v != null) return v;
-        String base = variantToBase.get(canonical);
-        if (base != null) return List.of(base);
-        return List.of(canonical);
+        List<String> alternatives = variants.get(canonical);
+        return alternatives == null ? List.of(canonical) : alternatives;
+    }
+
+    public boolean matchesStructureLayer(String selected, String actual) {
+        return selected.equals(actual) || variants.getOrDefault(selected, List.of()).contains(actual);
     }
 
     public Collection<Entry> all() { return entries.values(); }
@@ -322,16 +308,7 @@ public final class KeywordDictionary {
         blockSortedKeys = List.copyOf(blocks);
     }
 
-    /**
-     * Returns the best fuzzy suggestion for a misspelled word, or null if none
-     * is close enough. Uses consonant-skeleton matching: consonants from the input
-     * must be a subsequence of the target's consonants, and the input length must
-     * be within 2 of the target length.
-     *
-     * <p>Examples that match: "vllg"→"village", "dsrt"→"desert", "vilge"→"village".
-     * Examples that don't: "drts"→"desert" (consonants out of order),
-     * "dskdfoskdrt"→any (gibberish), "villllage"→"village" (too many l's).
-     */
+    // Best fuzzy typo suggestion via consonant-skeleton match, else null
     public String findSuggestion(String word) {
         if (word == null || word.isBlank()) return null;
         String lower = word.toLowerCase(Locale.ROOT).trim();
@@ -370,7 +347,7 @@ public final class KeywordDictionary {
         return sb.toString();
     }
 
-    /** Returns true if {@code input} is a subsequence of {@code target}. */
+    // True when input is a subsequence of target
     private static boolean isSubsequence(String input, String target) {
         int i = 0, j = 0;
         while (i < input.length() && j < target.length()) {
@@ -380,9 +357,8 @@ public final class KeywordDictionary {
         return i == input.length();
     }
 
-    /** Hardcoded fallback used only if no lang file could be loaded. */
+    // Last resort when no lang file loads
     private void registerDefaults() {
-        // ---- biomes (surface) ----
         registerBiome("minecraft:forest", "лес", "forest", "woods", "woodland", "oak forest");
         registerBiome("minecraft:taiga", "тайга", "taiga", "spruce forest", "pine forest", "boreal forest");
         registerBiome("minecraft:swamp", "болото", "swamp", "marsh", "wetland", "bog", "swampland");
@@ -446,7 +422,7 @@ public final class KeywordDictionary {
         registerBiome("minecraft:eroded_badlands", "эродированная пустошь", "эродированные бэдлендс",
                 "eroded badlands", "eroded mesa", "weathered badlands");
 
-        // ---- biomes (underground / cave) ----
+
         registerBiome("minecraft:deep_dark", "глубокая тьма", "тьма", "дип дарк",
                 "deep dark", "deep_dark", "darkness");
         registerBiome("minecraft:lush_caves", "пышные пещеры", "пышная пещера", "цветущие пещеры",
@@ -456,7 +432,7 @@ public final class KeywordDictionary {
         registerBiome("minecraft:sulfur_caves", "серные пещеры", "серная пещера",
                 "sulfur caves", "sulfur cave", "sulfur", "sulphur caves");
 
-        // ---- structures ----
+
         registerStructure("minecraft:village", "деревня", "деревушка", "деревни", "деревню", "деревней",
                 "village", "settlement", "town", "hamlet", "villagers");
         registerStructure("minecraft:smithy", "кузница", "кузнец",
@@ -509,12 +485,12 @@ public final class KeywordDictionary {
         registerStructure("minecraft:trail_ruins", "тропные руины",
                 "trail ruins", "trail ruin");
 
-        // ---- objects ----
+
         registerObject("minecraft:tree", "дерево", "tree", "trees", "oak", "birch", "spruce");
         registerObject("minecraft:water", "вода", "water", "lake", "pond");
         registerObject("minecraft:lava", "лава", "lava", "magma", "lava pool", "lava lake");
 
-        // ---- spawn surface blocks ----
+
         registerBlock("minecraft:grass_block", "трава", "grass", "grass block", "травяной блок");
         registerBlock("minecraft:dirt", "земля", "dirt", "soil", "soil block");
         registerBlock("minecraft:coarse_dirt", "крупная земля", "coarse dirt", "coarse soil");
@@ -528,7 +504,11 @@ public final class KeywordDictionary {
                 "any solid", "any solid block", "solid block", "твёрдый блок", "твердый блок",
                 "твёрдых", "твердых", "твёрдое", "твердое");
 
-        // ---- modifiers ----
+
+        registerModifier("AT", "at", "by", "у");
+        registerModifier("EXACTLY", "exactly", "ровно");
+        registerModifier("AT_LEAST", "at_least", "минимум");
+        registerModifier("AT_MOST", "at_most", "максимум");
         registerModifier("NEAR", "near", "nearby", "close", "beside", "next",
                 "рядом", "около", "вблизи", "недалеко", "возле", "близко");
         registerModifier("IN", "in", "inside", "within", "в", "во", "внутри");
@@ -543,7 +523,7 @@ public final class KeywordDictionary {
         registerModifier("BETWEEN", "between", "mid", "middle", "in range", "from",
                 "между", "середина", "диапазон", "промежуток", "от");
 
-        // ---- spawn triggers ----
+
         for (String w : new String[]{"spawn", "on", "на", "блок", "block", "onto", "встань", "стоять"}) {
             spawnTriggers.add(w.toLowerCase(Locale.ROOT).trim());
         }
