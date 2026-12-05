@@ -48,3 +48,11 @@ Thumbs.db
 
 # Fabric runs
 run/
+
+# Local tests
+/src/**/test/
+
+# File ignore
+/src/**/sprites
+
+/src/**/assets/wywf/textures/gui/structure_icon/

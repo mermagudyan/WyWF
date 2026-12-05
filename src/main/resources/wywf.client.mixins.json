@@ -2,14 +2,23 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.wywf.mixin",
-  "compatibilityLevel": "JAVA_21",
+  "compatibilityLevel": "JAVA_17",
   "mixins": [],
   "client": [
     "CreateWorldScreenMixin",
-    "CreateWorldScreenInvoker",
     "CreateWorldScreenMoreTabMixin",
-    "GridLayoutTabAccessor",
-    "WorldTabSeedMixin"
+    "GridLayoutAccessor",
+    "HistoryPromptKeyboardMixin",
+    "CreateWorldScreenInvoker",
+    "WorldTabSeedMixin",
+    "VerificationSettingsAccessor",
+    "MinecraftVerificationMixin",
+    "PreviewWorldListMixin",
+    "SelectWorldMapMixin",
+    "PreviewGenerationMixin",
+    "PreviewChunkTicketAccess",
+    "PreviewLevelTickMixin",
+    "PreviewSpawnTicketsMixin"
   ],
   "injectors": {
     "defaultRequire": 1
