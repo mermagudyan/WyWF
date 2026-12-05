@@ -42,7 +42,7 @@ public final class PreviewDirectory {
         Path source=path.toAbsolutePath().normalize();
         Path parent=source.getParent().toRealPath();
         if(!source.getParent().equals(parent)||!owned(source)||!accepted(source))throw new IOException("Only an accepted owned preview can be renamed");
-        String name="WyWF - "+splash.replaceAll("[^A-Za-z0-9 -]", "").strip();
+        String name="WyWF - "+splash.replaceAll("(?i)\u00a7[0-9A-FK-OR]", "").replaceAll("[^A-Za-z0-9 -]", "").strip();
         if(name.length()>90||name.length()<=7)throw new IOException("Invalid world splash name");
         for(int n=1;n<=10000;n++){
             Path target=parent.resolve(name+(n==1?"":" ("+n+")")).normalize();
@@ -70,6 +70,15 @@ public final class PreviewDirectory {
             throw new IOException("Refusing to delete an unowned or accepted world");
         try (var paths = Files.walk(child)) {
             for (Path entry : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(entry);
+        }
+    }
+
+    static boolean sameDirectory(Path canonical, Path directory) {
+        if (canonical.equals(directory.toAbsolutePath().normalize())) return true;
+        try {
+            return Files.isSameFile(canonical, directory);
+        } catch (IOException unavailable) {
+            return false;
         }
     }
 

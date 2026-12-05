@@ -28,11 +28,12 @@ final class VanillaStructures {
                     Math.hypot((double) pos.getBlockX(8) - cx, (double) pos.getBlockZ(8) - cz))).toList();
         }
         List<String> notes = new ArrayList<>();
-        List<ChunkPos> generated = new ArrayList<>();
+        int qualifyingStarts = 0;
         double nearest=Double.POSITIVE_INFINITY;
         int scanned = 0;
         for (var pos : potential) {
             scanned++;
+            // the start proves placement; loot and block-based tags load full chunks as needed
             var chunk = session.chunk(level, pos.x(), pos.z(), ChunkStatus.STRUCTURE_STARTS);
             boolean valid = false;
             for (var entry : chunk.getAllStarts().entrySet()) {
@@ -49,16 +50,20 @@ final class VanillaStructures {
                         notes.add("Buried treasure chest did not generate in chunk " + pos.x() + ", " + pos.z());
                         continue;
                     }
-                    x = chest.getX(); z = chest.getZ();
+                    x = chest.getX();
+                    z = chest.getZ();
                 }
-                var anchor = new VerifiedAnchor(term.canonical, x, z, box.minX(), box.minZ(), box.maxX(), box.maxZ(),
-                        start.getPieces().size(), level.dimension().identifier().toString());
+
                 boolean matches = true;
                 if(matches&&!term.tags.empty())matches=VanillaTags.verify(session,level,start,term.tags,notes);
                 if(matches&&term.loot!=null)matches=VanillaLoot.verify(session,term,start,notes);
                 if(matches&&(term.modifier==Modifier.BETWEEN&&distance<term.betweenMin||term.modifier==Modifier.FAR&&distance<500))
                     return new Verdict(false,List.of("Nearest qualifying footprint is below the minimum distance"));
-                if(matches){nearest=Math.min(nearest,distance);if(!session.anchors.contains(anchor))session.anchors.add(anchor);}
+                                if (matches) {
+                    nearest = Math.min(nearest, distance);
+                    var anchor = VerifiedAnchor.of(term.canonical, actual, x, z, level.dimension().identifier().toString(), start);
+                    if (!session.anchors.contains(anchor)) session.anchors.add(anchor);
+                }
                 valid |= matches;
                 notes.add(actual + ": " + start.getPieces().size() + " pieces; box "
                         + box.minX() + "," + box.minZ() + ".." + box.maxX() + "," + box.maxZ());
@@ -66,34 +71,26 @@ final class VanillaStructures {
             if (valid) {
                 if (term.modifier == Modifier.DEFAULT || term.modifier == Modifier.NEAR || term.modifier == Modifier.IN
                         || term.modifier == Modifier.AT || term.modifier == Modifier.BETWEEN && term.betweenMin == 0) {
-                    session.chunk(level, pos.x(), pos.z(), ChunkStatus.FULL);
                     notes.add("Confirmed qualifying structure start in " + level.dimension().identifier());
                     return new Verdict(true, List.copyOf(notes));
                 }
-                generated.add(pos);
-                if (term.modifier == Modifier.AT_LEAST && generated.size() >= term.someCount) break;
+                qualifyingStarts++;
+                if (term.modifier == Modifier.AT_LEAST && qualifyingStarts >= term.someCount) break;
 
                 if (term.modifier == Modifier.NEVER) return new Verdict(false, notes);
                 if ((term.modifier == Modifier.FAR && nearest < 500)
                         || (term.modifier == Modifier.BETWEEN && nearest < term.betweenMin)) return new Verdict(false, notes);
             }
         }
-        boolean pass = term.modifier.counted() ? term.modifier.accepts(generated.size(), term.someCount) : switch (term.modifier) {
-            case NEVER -> generated.isEmpty();
-            case ONLY -> generated.size() == 1;
-            case SOME -> generated.size() >= term.someCount;
+        boolean pass = term.modifier.counted() ? term.modifier.accepts(qualifyingStarts, term.someCount) : switch (term.modifier) {
+            case NEVER -> qualifyingStarts == 0;
+            case ONLY -> qualifyingStarts == 1;
+            case SOME -> qualifyingStarts >= term.someCount;
             case FAR -> nearest >= 500 && nearest <= 1000;
             case BETWEEN -> nearest >= term.betweenMin && nearest <= term.betweenMax;
-            default -> !generated.isEmpty();
+            default -> qualifyingStarts != 0;
         };
-        if (pass && term.modifier != Modifier.NEVER) {
-            int needed = term.modifier == Modifier.SOME || term.modifier == Modifier.AT_LEAST ? term.someCount : 1;
-            for (int i = 0; i < Math.min(needed, generated.size()); i++) {
-                var pos = generated.get(i);
-                session.chunk(level, pos.x(), pos.z(), ChunkStatus.FULL);
-            }
-        }
-        notes.add("Vanilla placements scanned: " + scanned + "; qualifying starts: " + generated.size()
+        notes.add("Vanilla placements scanned: " + scanned + "; qualifying starts: " + qualifyingStarts
                 + "; nearest: " + (!Double.isFinite(nearest) ? "none" : Math.round(nearest)));
         return new Verdict(pass, List.copyOf(notes));
     }
@@ -131,8 +128,7 @@ final class VanillaStructures {
                     notes.clear();
                     continue;
                 }
-                var anchor = new VerifiedAnchor(actual, pos.getBlockX(8), pos.getBlockZ(8), box.minX(), box.minZ(),
-                        box.maxX(), box.maxZ(), start.getPieces().size(), dimension.id);
+                var anchor = VerifiedAnchor.of(actual, pos.getBlockX(8), pos.getBlockZ(8), dimension.id, start);
                 if (!session.anchors.contains(anchor)) session.anchors.add(anchor);
                 notes.add("Confirmed qualifying container in biome " + term.canonical);
                 return new Verdict(true, List.copyOf(notes));

@@ -7,6 +7,8 @@
   "client": [
     "CreateWorldScreenMixin",
     "CreateWorldScreenMoreTabMixin",
+    "GridLayoutAccessor",
+    "HistoryPromptKeyboardMixin",
     "CreateWorldScreenInvoker",
     "WorldTabSeedMixin",
     "VerificationSettingsAccessor",
@@ -15,6 +17,7 @@
     "PreviewWorldListMixin",
     "SelectWorldMapMixin",
     "PreviewGenerationMixin",
+    "PreviewChunkTicketAccess",
     "PreviewLevelTickMixin"
   ],
   "injectors": {

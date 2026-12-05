@@ -1,10 +1,12 @@
 package com.wywf.verify;
 
 import com.wywf.core.DimensionSpace;
+import dev.diylib.client.render.DiyBlockColors;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BaseCoralPlantTypeBlock;
@@ -12,6 +14,9 @@ import net.minecraft.world.level.block.GrowingPlantBlock;
 
 import net.minecraft.world.level.block.HangingMossBlock;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.BaseTorchBlock;
+import net.minecraft.world.level.block.ButtonBlock;
+import net.minecraft.world.level.block.LeafLitterBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.VegetationBlock;
 import net.minecraft.world.level.material.Fluids;
@@ -20,6 +25,7 @@ import net.minecraft.world.level.material.MapColor;
 import java.util.function.Function;
 import java.util.function.IntBinaryOperator;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 public final class ReliefBlocks {
     public static final int SIZE = 64, SLICE_RADIUS = 32;
@@ -35,18 +41,37 @@ public final class ReliefBlocks {
     public static ReliefTile tile(DimensionSpace dimension, int x, int z, Integer cut, int bottom, int ceiling,
                                   BlockGetter level, Function<BlockPos, BlockState> block, IntBinaryOperator top,
                                   IntBinaryOperator surroundingTop, Predicate<BlockPos> river, int fog) {
-        if (dimension == DimensionSpace.END) return endTile(x, z, bottom, level, block, top, fog);
+        return tile(dimension, x, z, cut, bottom, ceiling, level, block, top, surroundingTop, river,
+                pos -> 0xFF1B464E, fog);
+    }
+
+    public static ReliefTile tile(DimensionSpace dimension, int x, int z, Integer cut, int bottom, int ceiling,
+                                  BlockGetter level, Function<BlockPos, BlockState> block, IntBinaryOperator top,
+                                  IntBinaryOperator surroundingTop, Predicate<BlockPos> river,
+                                  ToIntFunction<BlockPos> waterTint, int fog) {
+        Predicate<BlockPos> customBiome = level instanceof LevelReader reader
+                ? pos -> reader.getBiome(pos).unwrapKey().map(key -> !key.identifier().getNamespace().equals("minecraft")).orElse(false)
+                : pos -> false;
+        return tile(dimension, x, z, cut, bottom, ceiling, level, block, top, surroundingTop, river, waterTint, customBiome, fog);
+    }
+
+    static ReliefTile tile(DimensionSpace dimension, int x, int z, Integer cut, int bottom, int ceiling,
+                           BlockGetter level, Function<BlockPos, BlockState> block, IntBinaryOperator top,
+                           IntBinaryOperator surroundingTop, Predicate<BlockPos> river, ToIntFunction<BlockPos> waterTint,
+                           Predicate<BlockPos> customBiome, int fog) {
+        var palette = new Palette(customBiome);
+        if (dimension == DimensionSpace.END) return endTile(x, z, bottom, level, block, top, palette, fog);
         if (cut != null) {
             return caveTile(x, z, cut, bottom, ceiling, level, block,
-                    dimension == DimensionSpace.OVERWORLD ? top : null, SLICE_RADIUS, fog);
+                    dimension == DimensionSpace.OVERWORLD ? top : null, SLICE_RADIUS, palette, fog);
         }
         int[] colors = new int[256], heights = new int[256], voxels = new int[256 * ReliefTile.DEPTH];
-        var palette = new java.util.IdentityHashMap<BlockState, Integer>();
         var trace = ReliefDiagnostics.traceTile(x, z);
         char[] blockIds = com.wywf.core.WyWFDebug.ENABLED ? new char[voxels.length] : null;
         int[] ground = dimension == DimensionSpace.OVERWORLD ? new int[256] : null;
         long[] sampledAir = ground == null ? null : new long[256];
         int[] solidUpTo = ground == null ? null : new int[256];
+        int[] coveredWaterOffsets = null;
         var deeper = ground == null ? null : new ReliefColumns.Builder(blockIds != null);
         var terrainHeights = ground == null ? null : new ReliefSurfaceHeights(x, z, top, surroundingTop);
         var pos = new BlockPos.MutableBlockPos();
@@ -72,6 +97,7 @@ public final class ReliefBlocks {
                 continue;
             }
             int waterColor = waterSurface ? waterColor(wx, floor, wz, bottom, level, block, palette, pos) : 0;
+            int surfaceWater = waterSurface ? ReliefTile.WATER_FACE | (waterTint.applyAsInt(pos.set(wx, floor, wz)) & 0xFFFFFF) : 0;
             boolean entrance = ground != null && !waterSurface && color != BlockMapColors.LAVA && floor < ceiling
                     && block.apply(pos.set(wx, floor + 1, wz)).is(Blocks.CAVE_AIR);
             if (waterSurface) color = ReliefTile.WATER_FACE | (waterColor & 0xFFFFFF);
@@ -83,16 +109,20 @@ public final class ReliefBlocks {
             int sampleBottom = (int)Math.max(bottom, (long)lowest - ReliefTile.DEPTH + 1);
             int depth = floor - sampleBottom + 1;
             String[] traceColumn = traced ? (trace[i] = new String[depth]) : null;
-            int support = 0, solidY = floor;
+            int solidY = floor;
             if (ground != null) ground[i] = floor - depth;
             boolean caveAirAbove = false, canCoverWater = ground != null, underRiverIce = false;
             for (int offset = 0; offset < depth; offset++) {
                 var below = block.apply(pos.set(wx, floor - offset, wz));
-                boolean air = open(below);
+                boolean decoration = hiddenDecoration(below);
+                boolean air = open(below) || decoration && below.getFluidState().isEmpty();
                 underRiverIce = underRiverIce && hasWater(below);
-                int value = offset == 0 ? color : 0;
-                if (underRiverIce) value = ReliefTile.COVERED_WATER;
-                else if (offset != 0 && !air) {
+                int value = offset == 0 ? waterSurface ? surfaceWater : color : 0;
+                if (underRiverIce) {
+                    value = ReliefTile.COVERED_WATER;
+                    if (coveredWaterOffsets == null) coveredWaterOffsets = new int[256];
+                    if (coveredWaterOffsets[i] == 0) coveredWaterOffsets[i] = offset;
+                } else if (offset != 0 && !air) {
                     value = water(below) ? ReliefTile.WATER_FACE : reliefColor(below, level, pos, palette);
                     if (ground != null && caveAirAbove && (value & ReliefTile.FACE_TYPE) == ReliefTile.FACE_TYPE
                             && value != BlockMapColors.LAVA)
@@ -100,22 +130,23 @@ public final class ReliefBlocks {
                 }
                 if (offset < ReliefTile.DEPTH) {
                     voxels[first + offset] = value;
-                    if (sampledAir != null && air) sampledAir[i] |= 1L << offset;
+                    if (sampledAir != null && (air || ReliefTile.shaped(value & ReliefTile.FACE_TYPE)))
+                        sampledAir[i] |= 1L << offset;
                     if (blockIds != null) blockIds[first + offset] = debugBlockId(below);
                 } else {
                     deeper.add(offset - ReliefTile.DEPTH, air ? ReliefTile.SAMPLED_AIR : value,
                             blockIds == null ? 0 : debugBlockId(below));
                 }
-                caveAirAbove = ground != null && below.is(Blocks.CAVE_AIR);
+                caveAirAbove = ground != null && (below.is(Blocks.CAVE_AIR)
+                        || caveAirAbove && (decoration && air || ReliefTile.shaped(value & ReliefTile.FACE_TYPE)));
                 if (traced) ReliefDiagnostics.sample(traceColumn, offset, wx, floor - offset, wz, below, sampleReason(below, value));
                 if (canCoverWater && (below.is(Blocks.ICE) || below.is(Blocks.FROSTED_ICE)))
                     underRiverIce = river.test(pos);
                 int material = value & ReliefTile.FACE_TYPE;
                 if (material != ReliefTile.FACE_TYPE) solidY = floor - offset - 1;
                 canCoverWater = canCoverWater && (material == 0 || ReliefTile.plant(material) || below.is(Blocks.SNOW));
-                if (ground == null || support == 3) continue;
-                support = naturalGround(below) ? support + 1 : 0;
-                if (support == 3) ground[i] = floor - offset + 2;
+                // a thin ledge still roofs the air below it, even with no solid blocks beneath it
+                if (ground != null && ground[i] == floor - depth && naturalGround(below)) ground[i] = floor - offset;
             }
             if (deeper != null) {
                 deeper.endColumn(i, false);
@@ -123,24 +154,27 @@ public final class ReliefBlocks {
             }
         }
         return new ReliefTile(x, z, colors, heights, voxels, fog, ground, 0, trace, blockIds,
-                deeper == null ? null : deeper.build(), sampledAir, solidUpTo);
+                deeper == null ? null : deeper.build(), sampledAir, solidUpTo, coveredWaterOffsets);
     }
 
     private static ReliefTile endTile(int x, int z, int bottom, BlockGetter level,
-                                      Function<BlockPos, BlockState> block, IntBinaryOperator top, int fog) {
+                                      Function<BlockPos, BlockState> block, IntBinaryOperator top, Palette palette, int fog) {
         int[] colors = new int[256], heights = new int[256];
         boolean debug = com.wywf.core.WyWFDebug.ENABLED;
         var columns = new ReliefColumns.Builder(debug);
         var trace = ReliefDiagnostics.traceTile(x, z);
-        var palette = new java.util.IdentityHashMap<BlockState, Integer>();
         var pos = new BlockPos.MutableBlockPos();
         for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
             int column = dz * 16 + dx, wx = x + dx, wz = z + dz;
             int y = top.applyAsInt(wx, wz);
             int rgb = 0;
+            // vanilla spikes place fire inside the crystal, one block above the bedrock
+            boolean crystal = y - 2 >= bottom && block.apply(pos.set(wx, y, wz)).is(Blocks.FIRE)
+                    && block.apply(pos.set(wx, y - 1, wz)).is(Blocks.BEDROCK)
+                    && block.apply(pos.set(wx, y - 2, wz)).is(Blocks.OBSIDIAN);
             while (y >= bottom) {
                 var state = block.apply(pos.set(wx, y, wz));
-                rgb = reliefColor(state, level, pos, palette);
+                rgb = crystal ? ReliefTile.END_CRYSTAL : reliefColor(state, level, pos, palette);
                 if (rgb != 0) break;
                 y--;
             }
@@ -150,7 +184,8 @@ public final class ReliefBlocks {
             String[] traceColumn = traced ? (trace[column] = new String[Math.max(0, y - bottom + 1)]) : null;
             for (int by = y; by >= bottom; by--) {
                 var state = block.apply(pos.set(wx, by, wz));
-                int value = reliefColor(state, level, pos, palette), offset = y - by;
+                int offset = y - by;
+                int value = offset == 0 ? rgb : reliefColor(state, level, pos, palette);
                 columns.add(offset, value, debug ? debugBlockId(state) : 0);
                 if (traced) ReliefDiagnostics.sample(traceColumn, offset, wx, by, wz, state, sampleReason(state, value));
             }
@@ -161,13 +196,21 @@ public final class ReliefBlocks {
 
     public static int surfaceColor(BlockState state, BlockGetter level, BlockPos pos, int bottom,
                                    Function<BlockPos, BlockState> block) {
-        if (!water(state)) return 0xFF000000 | state.getMapColor(level, pos).col;
+        if (!water(state)) {
+            var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            boolean vanillaPlant = usesDefaultPlantPalette(id.getNamespace(), state);
+            boolean customBiome = vanillaPlant && level instanceof net.minecraft.world.level.LevelReader reader
+                    && reader.getBiome(pos).unwrapKey().map(key -> !key.identifier().getNamespace().equals("minecraft")).orElse(false);
+            int tint = vanillaPlant && !customBiome ? DiyBlockColors.NO_TINT : DiyBlockColors.sample(state, level, pos);
+            return tint == DiyBlockColors.NO_TINT ? 0xFF000000 | state.getMapColor(level, pos).col
+                    : BlockMapColors.surfaceTint(tint);
+        }
         return waterColor(pos.getX(), pos.getY(), pos.getZ(), bottom, level, block,
-                new java.util.IdentityHashMap<>(), new BlockPos.MutableBlockPos());
+                new Palette(posInWater -> true), new BlockPos.MutableBlockPos());
     }
 
     private static int waterColor(int x, int surface, int z, int bottom, BlockGetter level,
-                                  Function<BlockPos, BlockState> block, java.util.Map<BlockState, Integer> palette,
+                                  Function<BlockPos, BlockState> block, Palette palette,
                                   BlockPos.MutableBlockPos pos) {
         int bed = 0xFF193439;
         int depth = Math.min(ReliefTile.DEPTH, surface - bottom);
@@ -193,7 +236,7 @@ public final class ReliefBlocks {
     }
 
     private static boolean water(BlockState state) {
-        return (state.is(Blocks.WATER) || state.is(Blocks.BUBBLE_COLUMN) || aquaticDecoration(state))
+        return (state.is(Blocks.WATER) || state.is(Blocks.BUBBLE_COLUMN) || aquaticDecoration(state) || hiddenDecoration(state))
                 && hasWater(state);
     }
 
@@ -203,12 +246,11 @@ public final class ReliefBlocks {
     }
 
     private static ReliefTile caveTile(int x, int z, int cut, int bottom, int ceiling, BlockGetter level,
-                                       Function<BlockPos, BlockState> block, IntBinaryOperator surface, int radius, int fog) {
+                                       Function<BlockPos, BlockState> block, IntBinaryOperator surface, int radius, Palette palette, int fog) {
         int top = Math.min(ceiling, cut + radius);
         int depth = Math.max(0, top - Math.max(bottom, cut - radius) + 1);
         int stride = Math.max(ReliefTile.DEPTH, depth);
         int[] colors = new int[256], heights = new int[256], voxels = new int[256 * stride];
-        var palette = new java.util.IdentityHashMap<BlockState, Integer>();
         var trace = ReliefDiagnostics.traceTile(x, z);
         char[] blockIds = com.wywf.core.WyWFDebug.ENABLED ? new char[voxels.length] : null;
         var pos = new BlockPos.MutableBlockPos();
@@ -258,9 +300,15 @@ public final class ReliefBlocks {
         return switch (color & ReliefTile.FACE_TYPE) {
             case ReliefTile.WATER_FACE -> "water-overlay";
             case ReliefTile.COVERED_WATER -> "under-river-ice";
+            case ReliefTile.END_CRYSTAL -> "end-crystal";
             case ReliefTile.PLANT_FACE, ReliefTile.BERRY_FACE -> "passable-plant-20-percent-transparent";
             default -> null;
         };
+    }
+
+    private static boolean hiddenDecoration(BlockState state) {
+        return state.getBlock() instanceof BaseTorchBlock || state.getBlock() instanceof ButtonBlock
+                || state.is(Blocks.GLOW_LICHEN);
     }
 
     private static boolean aquaticDecoration(BlockState state) {
@@ -269,36 +317,66 @@ public final class ReliefBlocks {
                 || state.getBlock() instanceof BaseCoralPlantTypeBlock;
     }
 
-    private static int reliefColor(BlockState state, BlockGetter level, BlockPos pos,
-                                   java.util.Map<BlockState, Integer> palette) {
-        Integer cached = palette.get(state);
+    private static final class Palette {
+        final Predicate<BlockPos> customBiome;
+        final java.util.Map<BlockState, Integer> fixed = new java.util.IdentityHashMap<>();
+        final java.util.Map<BlockState, Tint> tints = new java.util.IdentityHashMap<>();
+
+        Palette(Predicate<BlockPos> customBiome) {
+            this.customBiome = customBiome;
+        }
+    }
+
+    private record Tint(String id, java.util.List<net.minecraft.client.color.block.BlockTintSource> sources, boolean defaultPalette) {}
+
+    private static int reliefColor(BlockState state, BlockGetter level, BlockPos pos, Palette palette) {
+        Integer cached = palette.fixed.get(state);
         if (cached != null) return cached;
-        if (open(state) || aquaticDecoration(state)) return 0;
+        if (open(state) || aquaticDecoration(state) || hiddenDecoration(state)) return 0;
         var fluid = state.getFluidState();
         var mapColor = state.getMapColor(level, pos);
         int fallback;
         if (Fluids.LAVA.isSame(fluid.getType()) || fluid.is(FluidTags.LAVA)) fallback = BlockMapColors.LAVA;
         else if (mapColor != MapColor.NONE) fallback = 0xFF000000 | mapColor.col;
         else fallback = state.getCollisionShape(level, pos).isEmpty() ? 0 : 0xFF929CA3;
-        String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-        int color = BlockMapColors.material(id, fallback);
-        color = decorate(state, level, pos, color);
-        if (mapColor != MapColor.NONE) palette.put(state, color);
+        var selector = palette.tints.computeIfAbsent(state, entry -> {
+            var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(entry.getBlock());
+            return new Tint(id.toString(), DiyBlockColors.sources(entry), usesDefaultPlantPalette(id.getNamespace(), entry));
+        });
+        int tint = selector.sources().isEmpty() || selector.defaultPalette() && !palette.customBiome.test(pos)
+                ? DiyBlockColors.NO_TINT : DiyBlockColors.sample(selector.sources(), state, level, pos);
+        int color = tint != DiyBlockColors.NO_TINT ? tint
+                : OreMapColors.choose(selector.id(), BlockMapColors.material(selector.id(), fallback));
+        color = decorate(state, level, pos, color, tint != DiyBlockColors.NO_TINT);
+        if (selector.sources().isEmpty() && mapColor != MapColor.NONE) palette.fixed.put(state, color);
         return color;
     }
 
-    private static int decorate(BlockState state, BlockGetter level, BlockPos pos, int color) {
+    private static boolean usesDefaultPlantPalette(String namespace, BlockState state) {
+        if (!namespace.equals("minecraft")) return false;
         var block = state.getBlock();
+        return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS)
+                || state.is(Blocks.MYCELIUM) || block instanceof LeavesBlock
+                || state.is(BlockTags.LEAVES) || block instanceof LeafLitterBlock || block instanceof VegetationBlock
+                || block instanceof GrowingPlantBlock || block instanceof HangingMossBlock || state.is(Blocks.VINE);
+    }
+
+    private static int decorate(BlockState state, BlockGetter level, BlockPos pos, int color, boolean tinted) {
+        var block = state.getBlock();
+        boolean petals = state.is(Blocks.PINK_PETALS);
+        if (petals || block instanceof LeafLitterBlock)
+            return ReliefShapes.pack(Blocks.MOSS_CARPET.defaultBlockState(), petals ? 0xFFE3A3BB : color);
+        if (state.is(Blocks.VINE)) return ReliefShapes.pack(state, color);
         if (color == BlockMapColors.LAVA || block instanceof LeavesBlock || state.is(BlockTags.LEAVES)
                 || state.is(Blocks.MOSS_BLOCK) || state.is(Blocks.PALE_MOSS_BLOCK)) return color;
         boolean plant = block instanceof VegetationBlock || block instanceof GrowingPlantBlock || block instanceof HangingMossBlock
-                || state.is(Blocks.VINE) || state.is(Blocks.CACTUS) || state.is(Blocks.SUGAR_CANE)
+                || state.is(Blocks.CACTUS) || state.is(Blocks.SUGAR_CANE)
                 || state.is(Blocks.CHORUS_PLANT) || state.is(Blocks.CHORUS_FLOWER);
         if (plant && state.getCollisionShape(level, pos).isEmpty()) {
             if (color == 0) return 0;
             int material = state.is(Blocks.SWEET_BERRY_BUSH) && state.getValue(BlockStateProperties.AGE_3) >= 2
                     ? ReliefTile.BERRY_FACE : ReliefTile.PLANT_FACE;
-            if (state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS)) color = 0xFF668A38;
+            if (!tinted && (state.is(Blocks.SHORT_GRASS) || state.is(Blocks.TALL_GRASS))) color = 0xFF668A38;
             return material | (color & 0xFFFFFF);
         }
         return ReliefShapes.pack(state, color);

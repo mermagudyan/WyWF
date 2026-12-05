@@ -3,7 +3,7 @@
   "id": "wywf",
   "version": "${version}",
   "name": "What you Want to Find",
-  "description": "Turn the world-creation Seed box into a natural-language search.",
+  "description": "Find seeds by biome, structure and spawn conditions, then explore candidates on 2D and 3D maps.",
   "authors": ["mermagudyan"],
   "contact": {
     "homepage": "https://www.curseforge.com/minecraft/mc-mods/wywf",
@@ -23,14 +23,22 @@
     "wywf.client.mixins.json"
   ],
   "depends": {
-    "fabricloader": ">=0.19.0",
+    "fabricloader": ">=${min_loader_version}",
     "minecraft": "${mc_range}",
     "java": ">=25",
-    "fabric-api": "*"
+    "fabric-api": "*",
+    "diylib": ">=0.1.0"
   },
   "suggests": {
-    "modmenu": "*",
-    "yet-another-config-lib-v3": "*",
-    "yet_another_config_lib_v3": "*"
+    "modmenu": "*"
+  },
+  "custom": {
+    "modmenu": {
+      "links": {
+        "modmenu.curseforge": "https://www.curseforge.com/minecraft/mc-mods/wywf",
+        "modmenu.modrinth": "https://modrinth.com/mod/wywf",
+        "modmenu.discord": "https://discord.gg/Y26ez5Vf7v"
+      }
+    }
   }
 }

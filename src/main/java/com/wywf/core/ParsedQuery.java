@@ -78,7 +78,31 @@ public final class ParsedQuery {
 
     private boolean estimated;
     public boolean estimated(){return estimated;}
-    public ParsedQuery estimate(){var q=new ParsedQuery(raw,terms,ignoredWords,logic,error).withPlace(place);q.estimated=true;return q;}
+    public ParsedQuery estimate(){
+        var q=new ParsedQuery(raw,terms,ignoredWords,logic,error).withPlace(place);
+        q.estimated=true;
+        return q;
+    }
+    public ParsedQuery forSearch(SearchConfig config) {
+        var converted = new IdentityHashMap<Term, Term>();
+        var effectiveTerms = terms.stream().map(term ->
+                converted.computeIfAbsent(term, key -> TargetDistance.forSearch(key, config))).toList();
+        var effectiveLogic = logic == null ? null : mapTerms(logic, term ->
+                converted.computeIfAbsent(term, key -> TargetDistance.forSearch(key, config)));
+        var query = new ParsedQuery(raw, effectiveTerms, ignoredWords, effectiveLogic, error).withPlace(place);
+        query.estimated = estimated;
+        return query;
+    }
+
+    private static QueryLogic.Node mapTerms(QueryLogic.Node node, java.util.function.UnaryOperator<Term> convert) {
+        return switch (node) {
+            case QueryLogic.Leaf leaf -> new QueryLogic.Leaf(convert.apply(leaf.term()));
+            case QueryLogic.Not not -> new QueryLogic.Not(mapTerms(not.child(), convert));
+            case QueryLogic.Binary binary -> new QueryLogic.Binary(binary.op(), mapTerms(binary.left(), convert),
+                    mapTerms(binary.right(), convert));
+        };
+    }
+
     private PlaceSearch place;
     public PlaceSearch place(){return place;}
     public ParsedQuery withPlace(PlaceSearch value){place=value;return this;}
@@ -114,7 +138,8 @@ public final class ParsedQuery {
     public ParsedQuery(String raw, List<Term> terms, List<String> ignoredWords) { this(raw, terms, ignoredWords, null, null); }
 
     public ParsedQuery(String raw, List<Term> terms, List<String> ignoredWords, QueryLogic.Node logic, String error) {
-        this.logic = logic; this.error = error;
+        this.logic = logic;
+        this.error = error;
         this.raw = raw;
         this.terms = List.copyOf(terms);
         this.ignoredWords = List.copyOf(ignoredWords);

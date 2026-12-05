@@ -22,6 +22,23 @@ public final class TargetDistance {
         case BETWEEN->t.betweenMax;case AT->128;case NEAR->200;case IN->64;case FAR->1000;
         case ONLY->500;case SOME->t.someCount>=5 ? 640 : 320;
         case EXACTLY,AT_LEAST,AT_MOST->t.betweenMax>0 ? t.betweenMax : 500;default->defaultBlocks;};}
+    public static ParsedQuery.Term forSearch(ParsedQuery.Term term, SearchConfig config) {
+        boolean biome = term.category == KeywordDictionary.Category.BIOME;
+        if (!biome && term.category != KeywordDictionary.Category.STRUCTURE) return term;
+        int defaultBlocks = (biome ? config.biomeCheckRadiusChunks() : config.searchRadiusChunks()) * 16;
+        int max = radius(term, defaultBlocks);
+        return switch (term.modifier) {
+            case DEFAULT, IN, AT, NEAR, FAR, BETWEEN -> {
+                Modifier modifier = biome && max == 0 && term.loot == null ? Modifier.UNDER : Modifier.BETWEEN;
+                if (term.modifier == modifier) yield term;
+                int min = term.modifier == Modifier.FAR ? 500 : 0;
+                yield new ParsedQuery.Term(term.canonical, term.category, modifier,
+                        term.someCount, min, max, term.loot, term.pinned, term.tags);
+            }
+            default -> term;
+        };
+    }
+
     public static boolean deferred(ParsedQuery.Term t){return t.category==KeywordDictionary.Category.STRUCTURE
             &&(t.modifier==Modifier.NEVER||t.modifier==Modifier.AT_MOST||t.modifier==Modifier.EXACTLY&&t.someCount==0);}
     private TargetDistance(){}

@@ -239,7 +239,7 @@ final class ReusableTerrainSampler {
     }
 
     /** Plain noise-holder leaf ({@link DensityFunctions.Noise}) with swappable noise. */
-    private static final class MutNoiseLeaf implements DensityFunction, Slot {
+    private static final class MutNoiseLeaf implements MutableDensityLeaf, Slot {
         private final Holder<NormalNoise.NoiseParameters> noiseData;
         private final double xzScale;
         private final double yScale;
@@ -265,7 +265,6 @@ final class ReusableTerrainSampler {
             return noise.getValue(c.blockX() * xzScale, c.blockY() * yScale, c.blockZ() * xzScale);
         }
         @Override public void fillArray(double[] array, DensityFunction.ContextProvider p) { p.fillAllDirectly(array, this); }
-        @Override public DensityFunction mapChildren(DensityFunction.Visitor v) { return this; }
         @Override public double minValue() { return -maxValue(); }
         @Override public double maxValue() { return noise.maxValue() * Math.max(Math.abs(xzScale), Math.abs(yScale)); }
         @Override public KeyDispatchDataCodec<? extends DensityFunction> codec() {
@@ -273,11 +272,12 @@ final class ReusableTerrainSampler {
         }
     }
 
-    private static final class MutShiftA implements DensityFunction, Slot {
+    private static final class MutShiftA implements MutableDensityLeaf, Slot {
         private final ResourceKey<NormalNoise.NoiseParameters> key;
         private NormalNoise noise;
         MutShiftA(ResourceKey<NormalNoise.NoiseParameters> key, NormalNoise noise) {
-            this.key = key; this.noise = noise;
+            this.key = key;
+            this.noise = noise;
         }
         @Override
         public void reseed(long seed,
@@ -290,7 +290,6 @@ final class ReusableTerrainSampler {
             return noise.getValue(c.blockX() * 0.25, 0.0, c.blockZ() * 0.25) * 4.0;
         }
         @Override public void fillArray(double[] array, DensityFunction.ContextProvider p) { p.fillAllDirectly(array, this); }
-        @Override public DensityFunction mapChildren(DensityFunction.Visitor v) { return this; }
         @Override public double minValue() { return -maxValue(); }
         @Override public double maxValue() { return noise.maxValue() * 4.0; }
         @Override public KeyDispatchDataCodec<? extends DensityFunction> codec() {
@@ -298,11 +297,12 @@ final class ReusableTerrainSampler {
         }
     }
 
-    private static final class MutShiftB implements DensityFunction, Slot {
+    private static final class MutShiftB implements MutableDensityLeaf, Slot {
         private final ResourceKey<NormalNoise.NoiseParameters> key;
         private NormalNoise noise;
         MutShiftB(ResourceKey<NormalNoise.NoiseParameters> key, NormalNoise noise) {
-            this.key = key; this.noise = noise;
+            this.key = key;
+            this.noise = noise;
         }
         @Override
         public void reseed(long seed,
@@ -315,7 +315,6 @@ final class ReusableTerrainSampler {
             return noise.getValue(c.blockZ() * 0.25, c.blockX() * 0.25, 0.0) * 4.0;
         }
         @Override public void fillArray(double[] array, DensityFunction.ContextProvider p) { p.fillAllDirectly(array, this); }
-        @Override public DensityFunction mapChildren(DensityFunction.Visitor v) { return this; }
         @Override public double minValue() { return -maxValue(); }
         @Override public double maxValue() { return noise.maxValue() * 4.0; }
         @Override public KeyDispatchDataCodec<? extends DensityFunction> codec() {
@@ -323,7 +322,7 @@ final class ReusableTerrainSampler {
         }
     }
 
-    private static final class MutShiftedNoise implements DensityFunction, Slot {
+    private static final class MutShiftedNoise implements MutableDensityLeaf, Slot {
         private final DensityFunction shiftX, shiftY, shiftZ;
         private final double xzScale, yScale;
         private final ResourceKey<NormalNoise.NoiseParameters> key;
@@ -331,9 +330,13 @@ final class ReusableTerrainSampler {
         MutShiftedNoise(DensityFunction shiftX, DensityFunction shiftY, DensityFunction shiftZ,
                         double xzScale, double yScale,
                         ResourceKey<NormalNoise.NoiseParameters> key, NormalNoise noise) {
-            this.shiftX = shiftX; this.shiftY = shiftY; this.shiftZ = shiftZ;
-            this.xzScale = xzScale; this.yScale = yScale;
-            this.key = key; this.noise = noise;
+            this.shiftX = shiftX;
+            this.shiftY = shiftY;
+            this.shiftZ = shiftZ;
+            this.xzScale = xzScale;
+            this.yScale = yScale;
+            this.key = key;
+            this.noise = noise;
         }
         @Override
         public void reseed(long seed,
@@ -349,7 +352,6 @@ final class ReusableTerrainSampler {
             return noise.getValue(d, e, f);
         }
         @Override public void fillArray(double[] array, DensityFunction.ContextProvider p) { p.fillAllDirectly(array, this); }
-        @Override public DensityFunction mapChildren(DensityFunction.Visitor v) { return this; }
         @Override public double minValue() { return -maxValue(); }
         @Override public double maxValue() { return noise.maxValue(); }
         @Override public KeyDispatchDataCodec<? extends DensityFunction> codec() {
@@ -358,7 +360,7 @@ final class ReusableTerrainSampler {
     }
 
     /** {@link BlendedNoise} leaf whose random state can be swapped per seed. */
-    private static final class MutBlended implements DensityFunction, Slot {
+    private static final class MutBlended implements MutableDensityLeaf, Slot {
         private final boolean useLegacyInit;
         private BlendedNoise blended;
 
@@ -382,7 +384,6 @@ final class ReusableTerrainSampler {
             return blended.compute(c);
         }
         @Override public void fillArray(double[] array, DensityFunction.ContextProvider p) { blended.fillArray(array, p); }
-        @Override public DensityFunction mapChildren(DensityFunction.Visitor v) { return this; }
         @Override public double minValue() { return blended.minValue(); }
         @Override public double maxValue() { return blended.maxValue(); }
         @Override public KeyDispatchDataCodec<? extends DensityFunction> codec() {

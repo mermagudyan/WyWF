@@ -3,6 +3,7 @@ package com.wywf.verify;
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
 import com.wywf.core.*;
+import com.wywf.mixin.PreviewChunkTicketAccess;
 import com.wywf.mixin.VerificationSettingsAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -11,11 +12,19 @@ import net.minecraft.client.gui.screens.worldselection.WorldOpenFlows;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.RegistryLayer;
+import net.minecraft.server.level.ChunkResult;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.server.WorldStem;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.level.progress.LoggingLevelLoadListener;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
+import net.minecraft.world.level.storage.LevelDataAndDimensions;
+import net.minecraft.world.level.storage.PrimaryLevelData;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import java.nio.file.*;
@@ -27,10 +36,13 @@ import java.util.function.Function;
 public final class PreviewWorld {
     private static final AtomicReference<Session> active = new AtomicReference<>();
     private static volatile Session booting;
+    private static final TicketType RELIEF_PAGE_TICKET = new TicketType(2L, TicketType.FLAG_LOADING);
     private static final CopyOnWriteArrayList<Session> retained = new CopyOnWriteArrayList<>();
     private static final ExecutorService GENERATION = Executors.newFixedThreadPool(2, runnable -> {
         Thread thread = new Thread(runnable, "WyWF-Preview-Generation");
-        thread.setDaemon(true); thread.setPriority(Thread.MIN_PRIORITY); return thread;
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        return thread;
     });
 
     public static Session active() {
@@ -71,7 +83,11 @@ public final class PreviewWorld {
         return begin(parent,result,query,config,progress,diagnostics,false);
     }
     public static synchronized Session beginMap(CreateWorldScreen parent,SearchResult result,SearchConfig config,Screen progress)throws Exception{
-        return begin(parent,result,new ParsedQuery("",List.of()),config,progress,null,true);
+        return beginMap(parent,result,new ParsedQuery("",List.of()),config,progress);
+    }
+    public static synchronized Session beginMap(CreateWorldScreen parent, SearchResult result, ParsedQuery query,
+                                                 SearchConfig config, Screen progress) throws Exception {
+        return begin(parent, result, query, config, progress, null, true);
     }
     private static Session begin(CreateWorldScreen parent,SearchResult result,ParsedQuery query,
                                  SearchConfig config,Screen progress,SearchDiagnostics diagnostics,boolean mapOnly)throws Exception{
@@ -86,7 +102,9 @@ public final class PreviewWorld {
         Session session = new Session(result, query, config, directory, progress,
                 ui.getGameRules().copy(context.dataConfiguration().enabledFeatures()),mapOnly);
         session.diagnostics=diagnostics;
-        active.set(session); booting = session; PreviewScreenGuard.loading = true;
+        active.set(session);
+        booting = session;
+        PreviewScreenGuard.loading = true;
         try {
             JsonElement encoded = WorldDimensions.CODEC.codec().encodeStart(
                     RegistryOps.create(JsonOps.INSTANCE, context.worldgenLoadContext()), context.selectedDimensions()).getOrThrow();
@@ -102,17 +120,29 @@ public final class PreviewWorld {
                     }
                 }
             }
-            Function<net.minecraft.core.HolderLookup.Provider, WorldDimensions> dimensions = lookup ->
-                    WorldDimensions.CODEC.codec().parse(RegistryOps.create(JsonOps.INSTANCE, lookup), encoded).getOrThrow();
-            new WorldOpenFlows(client, client.getLevelSource()).createFreshLevel(directory.getFileName().toString(),
-                    accessor.wywf_previewSettings(ui.isDebug()),
-                    new WorldOptions(result.seed, ui.isGenerateStructures(), ui.isBonusChest()), dimensions, progress);
+            net.minecraft.world.level.WorldDataConfiguration.CODEC.encodeStart(JsonOps.INSTANCE, context.dataConfiguration())
+                    .result().ifPresent(data -> session.reliefCache = new ReliefDiskCache(
+                            result.seed + "|" + ui.isGenerateStructures() + "|" + ui.isBonusChest() + "|" + data + "|" + encoded,
+                            directory.resolve("datapacks")));
+            var dimensions = WorldDimensions.CODEC.codec().parse(
+                    RegistryOps.create(JsonOps.INSTANCE, context.worldgenLoadContext()), encoded).getOrThrow();
+            var baked = dimensions.bake(context.datapackDimensions());
+            var registries = context.worldgenRegistries().replaceFrom(RegistryLayer.DIMENSIONS, baked.dimensionsRegistryAccess());
+            var worldData = new PrimaryLevelData(accessor.wywf_previewSettings(ui.isDebug()),
+                    baked.specialWorldProperty(), baked.lifecycle());
+            var settings = new WorldGenSettings(new WorldOptions(result.seed, ui.isGenerateStructures(), ui.isBonusChest()), dimensions);
+            session.storage = client.getLevelSource().validateAndCreateAccess(directory.getFileName().toString());
+            // the create-world screen already loaded the datapacks. Open separate pack handles and world storage per seed
+            new WorldOpenFlows(client, client.getLevelSource()).createLevelFromExistingSettings(session.storage,
+                    context.dataPackResources(), registries, new LevelDataAndDimensions.WorldDataAndGenSettings(worldData, settings),
+                    Optional.of(session.rules));
             if (session.server == null && !session.cancelled) {
                 session.error("World resources could not be loaded");
                 client.setScreenAndShow(progress);
             }
         } catch (Exception error) {
-            session.error(error.toString()); session.cancel();
+            session.error(error.toString());
+            session.cancel();
             throw error;
         } finally { finishBoot(session); }
         return session;
@@ -121,10 +151,11 @@ public final class PreviewWorld {
     public static boolean capture(LevelStorageSource.LevelStorageAccess storage, PackRepository packs,
                                   WorldStem stem, Optional<?> ignored, boolean fresh) {
         Session session = booting;
-        if (session == null || session.joined || !session.directory.equals(storage.getLevelDirectory().path().toAbsolutePath().normalize()))
+        if (session == null || session.joined || !PreviewDirectory.sameDirectory(session.directory, storage.getLevelDirectory().path()))
             return false;
         if (session.server != null) return false;
         if (session.cancelled) {
+            if (session.storage == storage) session.storage = null;
             try {
                 stem.close();
             } finally {
@@ -133,22 +164,27 @@ public final class PreviewWorld {
             }
             return true;
         }
-        session.storage = storage; session.packs = packs; session.stem = stem;
+        session.storage = storage;
+        session.packs = packs;
+        session.stem = stem;
         storage.saveDataTag(stem.worldDataAndGenSettings().data());
         session.server = MinecraftServer.spin(thread -> new QuietIntegratedServer(thread, Minecraft.getInstance(),
                 storage, packs, stem, Optional.of(session.rules), Minecraft.getInstance().services(),
                 LoggingLevelLoadListener.forSingleplayer(), session));
         Thread monitor = new Thread(() -> session.monitor(), "WyWF-Preview-Control");
-        monitor.setDaemon(true); monitor.setPriority(Thread.MIN_PRIORITY); monitor.start();
+        monitor.setDaemon(true);
+        monitor.setPriority(Thread.MIN_PRIORITY);
+        monitor.start();
         finishBoot(session);
-        if (Minecraft.getInstance().gui.screen() != session.progress) Minecraft.getInstance().setScreenAndShow(session.progress);
+        if (com.wywf.client.ClientPlatform.screen(Minecraft.getInstance()) != session.progress) Minecraft.getInstance().setScreenAndShow(session.progress);
         return true;
     }
 
     public static MinecraftServer startOrReuse(Function<Thread, MinecraftServer> factory) {
         Session session = active.get();
         if (session != null && session.joined && session.joinPending) {
-            session.joinPending = false; return session.server;
+            session.joinPending = false;
+            return session.server;
         }
         return MinecraftServer.spin(factory);
     }
@@ -163,6 +199,21 @@ public final class PreviewWorld {
         Session session = active.get();
         if (session != null && !session.joined) session.cancel();
     }
+    public static void shutdownBeforeClientClose() {
+        Session session = active.get();
+        IntegratedServer preview = session == null || session.joined ? null : session.server;
+        shutdown();
+        if (preview == null || preview.getRunningThread() == Thread.currentThread()) return;
+        try {
+            // close the private world while Minecraft's generation workers are still available
+            preview.getRunningThread().join(5000);
+            if (preview.getRunningThread().isAlive())
+                org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Preview server still shutting down");
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     public static void shutdown() {
         shutdownExcept(List.of());
     }
@@ -177,6 +228,7 @@ public final class PreviewWorld {
     }
     public static final class Session implements WorldMapSource {
         public SearchDiagnostics diagnostics;
+        private ReliefDiskCache reliefCache;
         public final SearchResult result;
         public final ParsedQuery query;
         public final SearchConfig config;
@@ -194,77 +246,125 @@ public final class PreviewWorld {
         private PackRepository packs;
         private WorldStem stem;
         private volatile boolean cancelled, joined, joinPending, parked;
-        private record MapWork<T>(java.util.concurrent.Callable<T> task,CompletableFuture<T> future){}
+        private record MapWork<T>(Callable<T> task, CompletableFuture<T> future, boolean relief) {
+            MapWork(Callable<T> task, CompletableFuture<T> future) { this(task, future, false); }
+        }
+        private boolean runningRelief;
+        private long lastReliefCollection = System.nanoTime() - TimeUnit.SECONDS.toNanos(8);
         private final java.util.Queue<MapWork<?>> mapWork=new ConcurrentLinkedQueue<>();
         private final java.util.concurrent.atomic.AtomicBoolean mapBusy=new java.util.concurrent.atomic.AtomicBoolean();
         private final java.util.Map<String,VerifiedAnchor> discoveredAnchors=new ConcurrentHashMap<>();
         private final java.util.Map<String,MapFeature> discoveredFeatures=new ConcurrentHashMap<>();
-        public List<VerifiedAnchor> mapAnchors(){var all=new ArrayList<>(anchors);all.addAll(discoveredAnchors.values());return List.copyOf(all);}
+        public List<VerifiedAnchor> mapAnchors(){
+            var all=new ArrayList<>(anchors);
+            all.addAll(discoveredAnchors.values());
+            return List.copyOf(all);
+        }
         public List<MapFeature> mapFeatures(){return List.copyOf(discoveredFeatures.values());}
         public CompletableFuture<List<VerifiedAnchor>> confirmMap(java.util.List<com.wywf.map.StructureLayers.Marker> markers){
-            var future=new CompletableFuture<List<VerifiedAnchor>>();mapWork.add(new MapWork<>(()->{
+            var future=new CompletableFuture<List<VerifiedAnchor>>();
+            var work = new MapWork<>(()->{
                 var confirmed=MapDiscovery.confirm(this,markers);for(var a:confirmed)if(discoveredAnchors.size()+anchors.size()<4096)discoveredAnchors.put(a.id()+":"+a.x()+":"+a.z(),a);return confirmed;
-            },future));return future;
+            },future);
+            mapWork.add(work);
+            future.whenComplete((found, error) -> { if (future.isCancelled()) mapWork.remove(work); });
+            return future;
         }
         public CompletableFuture<List<MapFeature>> discoverFeatures(int x,int z,Set<String> selected){
-            var future=new CompletableFuture<List<MapFeature>>();mapWork.add(new MapWork<>(()->{
-                var found=MapDiscovery.features(this,x,z,selected);for(var f:found)if(discoveredFeatures.size()<4096)discoveredFeatures.put(f.id()+":"+f.x()+":"+f.y()+":"+f.z(),f);return found;
-            },future));return future;
+            return discoverFeatures(x, z, selected, Set.of());
+        }
+
+        public CompletableFuture<List<MapFeature>> discoverFeatures(int x, int z, Set<String> selected, Set<Long> savedChunks) {
+            var future=new CompletableFuture<List<MapFeature>>();
+            var work = new MapWork<>(()->{
+                var found=MapDiscovery.features(this,x,z,selected,savedChunks);for(var f:found)if(discoveredFeatures.size()<4096)discoveredFeatures.put(f.id()+":"+f.x()+":"+f.y()+":"+f.z(),f);return found;
+            },future);
+            mapWork.add(work);
+            future.whenComplete((found, error) -> { if (future.isCancelled()) mapWork.remove(work); });
+            return future;
         }
         public CompletableFuture<PlaceSurvey.Report> survey(PlaceSurvey.Request request) {
             var future = new CompletableFuture<PlaceSurvey.Report>();
             mapWork.add(new MapWork<>(() -> PlaceSurvey.scan(this, request, future::isCancelled), future));
             return future;
         }
-        public CompletableFuture<List<ReliefTile>> reliefPage(ReliefRequest request) {
-            return reliefPage(request, Set.of());
+        @Override public CompletableFuture<List<ReliefTile>> reliefPage(ReliefRequest request) {
+            return reliefPage(request, Set.of(), ignored -> {});
         }
 
-        public CompletableFuture<List<ReliefTile>> reliefPage(ReliefRequest request, Set<Long> alreadySaved) {
+        @Override public CompletableFuture<List<ReliefTile>> reliefPage(
+                ReliefRequest request, java.util.function.Consumer<List<ReliefTile>> partial) {
+            return reliefPage(request, Set.of(), partial);
+        }
+
+        @Override public CompletableFuture<List<ReliefTile>> reliefPage(ReliefRequest request, Set<Long> alreadySaved,
+                                                               java.util.function.Consumer<List<ReliefTile>> partial) {
+            if (reliefCache == null) return generateReliefPage(request, alreadySaved, partial);
+            return reliefCache.page(request, alreadySaved, () -> generateReliefPage(request, alreadySaved, partial));
+        }
+
+        private CompletableFuture<List<ReliefTile>> generateReliefPage(ReliefRequest request, Set<Long> alreadySaved,
+                                                                        java.util.function.Consumer<List<ReliefTile>> partial) {
             var future = new CompletableFuture<List<ReliefTile>>();
             var work = new MapWork<>(() -> {
+                checkpoint();
                 var level = level(request.dimension());
                 Integer slice = request.cut() == null ? null : Math.clamp(request.cut(), level.getMinY(), level.getMaxY() - 1);
                 var result = new java.util.ArrayList<ReliefTile>();
                 var status = net.minecraft.world.level.chunk.status.ChunkStatus.FULL;
-                for (int dz = 0; dz < ReliefBlocks.SIZE; dz += 16) for (int dx = 0; dx < ReliefBlocks.SIZE; dx += 16) {
-                    if (future.isCancelled()) return List.of();
-                    int x = request.x() + dx, z = request.z() + dz;
-                    if (!alreadySaved.contains(SurfaceCache.key(x, z)))
-                        level.getChunkSource().getChunkFuture(x >> 4, z >> 4, status, true);
+                var origins = request.missingByDistance(alreadySaved);
+                var cache = level.getChunkSource();
+                var requests = new ArrayDeque<CompletableFuture<ChunkResult<ChunkAccess>>>();
+                var ticketed = new ArrayList<ChunkPos>(origins.size());
+                try {
+                    // like the player's chunk loader, submit the region's tickets
+                    // before propagating distance levels through the shared neighbors
+                    for (var origin : origins) {
+                        if (future.isCancelled()) return List.of();
+                        int cx = origin.x() >> 4, cz = origin.z() >> 4;
+                        trackChunk(level, cx, cz, status);
+                        var position = new ChunkPos(cx, cz);
+                        cache.addTicketWithRadius(RELIEF_PAGE_TICKET, position, 0);
+                        ticketed.add(position);
+                    }
+                    if (!origins.isEmpty())
+                        ((PreviewChunkTicketAccess) cache).wywf_updateChunkTickets();
+                    for (var origin : origins)
+                        requests.addLast(((PreviewChunkTicketAccess) cache).wywf_requestChunk(
+                                origin.x() >> 4, origin.z() >> 4, status, false));
+                    for (var origin : origins) {
+                        if (future.isCancelled()) return List.of();
+                        int x = origin.x(), z = origin.z();
+                        var chunk = awaitChunk(cache, requests.removeFirst(), future::isCancelled)
+                                .orElseThrow(() -> new IllegalStateException("Chunk generation failed"));
+                        var neighbors = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<
+                                java.util.Optional<net.minecraft.world.level.chunk.ChunkAccess>>();
+                        int fog = request.dimension() == DimensionSpace.NETHER && request.containsFocus(x, z)
+                                ? MinecraftReliefFog.at(level, request.focus()) : 0;
+                        var tile = ReliefBlocks.tile(request.dimension(), x, z, slice, level.getMinY(), level.getMaxY() - 1, level,
+                                chunk::getBlockState, (wx, wz) -> chunk.getHeight(
+                                        net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15),
+                                (wx, wz) -> {
+                                    long key = SurfaceCache.key(wx >> 4, wz >> 4);
+                                    var neighbor = neighbors.get(key);
+                                    if (neighbor == null) {
+                                        neighbor = java.util.Optional.ofNullable(level.getChunkSource().getChunkNow(wx >> 4, wz >> 4));
+                                        neighbors.put(key, neighbor);
+                                    }
+                                    return neighbor.isEmpty() ? Integer.MIN_VALUE : neighbor.get().getHeight(
+                                            net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15);
+                                }, p -> level.getBiome(p).is(net.minecraft.tags.BiomeTags.IS_RIVER),
+                                p -> level.getBiome(p).unwrapKey()
+                                        .map(key -> com.wywf.map.WaterMap.tint(key.identifier().toString())).orElse(0xFF1B464E), fog);
+                        result.add(tile);
+                        partial.accept(List.of(tile));
+                    }
+                    return List.copyOf(result);
+                } finally {
+                    for (var position : ticketed) cache.removeTicketWithRadius(RELIEF_PAGE_TICKET, position, 0);
+                    if (!ticketed.isEmpty()) ((PreviewChunkTicketAccess) cache).wywf_updateChunkTickets();
                 }
-                var neighbors = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<
-                        java.util.Optional<net.minecraft.world.level.chunk.ChunkAccess>>();
-                for (int dz = 0; dz < ReliefBlocks.SIZE; dz += 16) for (int dx = 0; dx < ReliefBlocks.SIZE; dx += 16) {
-                    if (future.isCancelled()) return List.of();
-                    int x = request.x() + dx, z = request.z() + dz;
-                    if (alreadySaved.contains(SurfaceCache.key(x, z))) continue;
-                    var chunk = chunk(level, x >> 4, z >> 4, status);
-                    neighbors.put(SurfaceCache.key(x, z), java.util.Optional.of(chunk));
-                }
-                for (int dz = 0; dz < ReliefBlocks.SIZE; dz += 16) for (int dx = 0; dx < ReliefBlocks.SIZE; dx += 16) {
-                    if (future.isCancelled()) return List.of();
-                    int x = request.x() + dx, z = request.z() + dz;
-                    if (alreadySaved.contains(SurfaceCache.key(x, z))) continue;
-                    var chunk = neighbors.get(SurfaceCache.key(x, z)).orElseThrow();
-                    int fog = request.dimension() == DimensionSpace.NETHER && request.containsFocus(x, z)
-                            ? MinecraftReliefFog.at(level, request.focus()) : 0;
-                    result.add(ReliefBlocks.tile(request.dimension(), x, z, slice, level.getMinY(), level.getMaxY() - 1, level,
-                            chunk::getBlockState, (wx, wz) -> chunk.getHeight(
-                                    net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15),
-                            (wx, wz) -> {
-                                long key = SurfaceCache.key(wx, wz);
-                                var neighbor = neighbors.get(key);
-                                if (neighbor == null) {
-                                    neighbor = java.util.Optional.ofNullable(level.getChunkSource().getChunkNow(wx >> 4, wz >> 4));
-                                    neighbors.put(key, neighbor);
-                                }
-                                return neighbor.isEmpty() ? Integer.MIN_VALUE : neighbor.get().getHeight(
-                                        net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wx & 15, wz & 15);
-                            }, p -> level.getBiome(p).is(net.minecraft.tags.BiomeTags.IS_RIVER), fog));
-                }
-                return List.copyOf(result);
-            }, future);
+            }, future, true);
             mapWork.add(work);
             future.whenComplete((tiles, error) -> { if (future.isCancelled()) mapWork.remove(work); });
             return future;
@@ -272,19 +372,22 @@ public final class PreviewWorld {
 
         public void tickMap(){
             if(pendingSurface!=null&&!mapBusy.get()&&!surfaceBusy.get()&&!closing.get()){
-                var position=pendingSurface;pendingSurface=null;requestSurface(position.dimension(), position.x(), position.z());return;
+                var position=pendingSurface;
+                pendingSurface=null;
+                requestSurface(position.dimension(), position.x(), position.z());
+                return;
             }
             if(mapWork.isEmpty()||mapBusy.get())return;
             if(cancelled||joined){cancelMapWork("Map preview closed");return;}
             if(!summary.terminal()||surfaceBusy.get()||closing.get())return;
-            if(parked||server==null){requestSurface(result.centerX,result.centerZ);return;}
-            if (!mapBusy.compareAndSet(false, true)) return;
-            var job = mapWork.poll();
-            if (job == null) {
-                mapBusy.set(false);
+            if (parked) {
+                scheduleSurface(null);
                 return;
             }
-            server.execute(() -> runMap(job));
+            var running = server;
+            if (running == null || !running.isReady()) return;
+            if (!mapBusy.compareAndSet(false, true)) return;
+            running.execute(this::drainMapWork);
         }
         private void cancelMapWork(String reason) {
             MapWork<?> work;
@@ -292,10 +395,25 @@ public final class PreviewWorld {
                 work.future.completeExceptionally(new CancellationException(reason));
         }
 
+        private void drainMapWork() {
+            try {
+                if (cancelled || pendingSurface != null) return;
+                var job = mapWork.poll();
+                if (job != null && !job.future().isCancelled()) runMap(job);
+            } finally {
+                mapBusy.set(false);
+                if (pauseSurface && !surfaceBusy.get()) park();
+            }
+        }
+
         private <T> void runMap(MapWork<T> job){
-            try{chunks.clear();deadline=System.nanoTime()+90_000_000_000L;if(!job.future.isCancelled())job.future.complete(job.task.call());}
+            runningRelief = job.relief();
+            try{
+                chunks.clear();
+                deadline=System.nanoTime()+90_000_000_000L;if(!job.future.isCancelled())job.future.complete(job.task.call());
+            }
             catch(Exception error){job.future.completeExceptionally(error);}
-            finally{mapBusy.set(false);if(pauseSurface&&!surfaceBusy.get())park();}
+            finally { runningRelief = false; }
         }
         private volatile VerificationSummary summary = new VerificationSummary(VerificationSummary.Status.BOOTING,
                 0, 0, 0, List.of(), "");
@@ -313,7 +431,14 @@ public final class PreviewWorld {
         }
         public List<SurfaceSnapshot> surfaceTiles(){return surfaceCache.tiles();}
         void tile(DimensionSpace dimension, SurfaceSnapshot tile) { surfaceCache(dimension).put(tile); }
-        public void pauseSurface(){pendingSurface=null;pauseSurface=true;if(!surfaceBusy.get()&&!mapBusy.get())park();}
+        @Override public void prepareRelief() {
+            pendingSurface = null;
+            pauseSurface = false;
+        }
+        public void pauseSurface(){
+            pendingSurface=null;
+            pauseSurface=true;if(!surfaceBusy.get()&&!mapBusy.get())park();
+        }
         private final java.util.concurrent.atomic.AtomicBoolean surfaceBusy = new java.util.concurrent.atomic.AtomicBoolean();
         private final java.util.concurrent.atomic.AtomicBoolean closing = new java.util.concurrent.atomic.AtomicBoolean();
         public final List<LootWitness> loot = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -339,23 +464,40 @@ public final class PreviewWorld {
             this(result,query,config,directory,progress,rules,false);
         }
         Session(SearchResult result, ParsedQuery query, SearchConfig config, Path directory, Screen progress, GameRules rules,boolean mapOnly) {
-            this.result = result; this.query = query; this.config = config.copy();
-            this.directory = directory; this.progress = progress; this.rules = rules;this.mapOnly=mapOnly;
+            this.result = result;
+            this.query = query;
+            this.config = config.copy();
+            this.directory = directory;
+            this.progress = progress;
+            this.rules = rules;
+            this.mapOnly=mapOnly;
         }
         static boolean parkable(boolean mapOnly,VerificationSummary.Status status){
             return status==VerificationSummary.Status.PASS||mapOnly&&status==VerificationSummary.Status.PARTIAL;
         }
-        private volatile SearchResult confirmedResult;
+        private volatile SearchResult resolvedResult;
         final Set<String> confirmedBiomes = new java.util.concurrent.CopyOnWriteArraySet<>();
-        public SearchResult result() { return confirmedResult == null ? result : confirmedResult; }
+        public SearchResult result() { return resolvedResult == null ? result : resolvedResult; }
         private void recordResult(VerificationSummary verified) {
             var structures = new LinkedHashSet<>(result.matchedStructures);
-            var biomes = new LinkedHashSet<>(result.matchedBiomes); biomes.addAll(confirmedBiomes);
+            var biomes = new LinkedHashSet<>(result.matchedBiomes);
+            biomes.addAll(confirmedBiomes);
             var positions = new HashMap<>(result.structurePositions);
-            for (var anchor : anchors) { structures.add(anchor.id()); positions.putIfAbsent(anchor.id(), new int[]{anchor.x(), anchor.z()}); }
+            var confirmed = new LinkedHashMap<String, List<VerifiedAnchor>>();
+            for (var anchor : anchors) {
+                confirmed.computeIfAbsent(anchor.id(), id -> new ArrayList<>()).add(anchor);
+            }
+            structures.addAll(confirmed.keySet());
+            positions.keySet().removeIf(id -> confirmed.containsKey(id.split("#", 2)[0]));
+            confirmed.forEach((id, matches) -> {
+                for (int i = 0; i < matches.size(); i++) {
+                    var anchor = matches.get(i);
+                    positions.put(i == 0 ? id : id + "#" + (i + 1), new int[]{anchor.x(), anchor.z()});
+                }
+            });
             int x = config.searchCenter() == SearchConfig.SearchCenter.SPAWN ? verified.spawnX() : result.centerX;
             int z = config.searchCenter() == SearchConfig.SearchCenter.SPAWN ? verified.spawnZ() : result.centerZ;
-            confirmedResult = new SearchResult(result.seed, x, z, result.structureX, result.structureZ, result.primaryDescription,
+            resolvedResult = new SearchResult(result.seed, x, z, result.structureX, result.structureZ, result.primaryDescription,
                     List.copyOf(structures), List.copyOf(biomes), result.stopReason, positions, result.biomeDistances);
         }
         public ParsedQuery query() { return query; }
@@ -369,13 +511,17 @@ public final class PreviewWorld {
             requestSurface(DimensionSpace.OVERWORLD, x, z);
         }
         @Override public void requestSurface(DimensionSpace dimension, int x, int z) {
-            if (surfaceCache(dimension) == null) return;
+            if (surfaceCache(dimension) != null) scheduleSurface(new SurfaceRequest(dimension, x, z));
+        }
+
+        // a queued 3D request can reopen the verified world without sampling a 2D surface first
+        private void scheduleSurface(SurfaceRequest request) {
             IntegratedServer running;
             boolean reopen;
             synchronized (PreviewWorld.class) {
                 synchronized (this) {
                     if (mapBusy.get() && !cancelled && !joined) {
-                        pendingSurface = new SurfaceRequest(dimension, x, z);
+                        if (request != null) pendingSurface = request;
                         return;
                     }
                     if (cancelled || joined || joinRequested || !summary.terminal() || closing.get()) return;
@@ -383,11 +529,12 @@ public final class PreviewWorld {
                     if (owner != null && owner != this) return;
                     running = server;
                     reopen = parked;
-                    if (reopen == (running != null) || !surfaceBusy.compareAndSet(false, true)) return;
+                    if (reopen == (running != null) || !reopen && request == null
+                            || !surfaceBusy.compareAndSet(false, true)) return;
                     pauseSurface = false;
                     if (reopen) {
-                        expanding = new SurfaceRequest(dimension, x, z);
-                        progress = Minecraft.getInstance().gui.screen();
+                        expanding = request;
+                        progress = com.wywf.client.ClientPlatform.screen(Minecraft.getInstance());
                         parked = false;
                         retained.remove(this);
                         active.set(this);
@@ -401,28 +548,42 @@ public final class PreviewWorld {
                     new WorldOpenFlows(Minecraft.getInstance(), Minecraft.getInstance().getLevelSource()).openWorld(
                             directory.getFileName().toString(), () -> {
                                 finishBoot(this);
-                                expanding = null; surfaceBusy.set(false); park();
+                                expanding = null;
+                                surfaceBusy.set(false);
+                                park();
                                 Minecraft.getInstance().setScreenAndShow(progress);
                             });
                 } catch (Exception error) {
                     org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Could not reopen surface preview", error);
                     finishBoot(this);
-                    expanding = null; surfaceBusy.set(false); park();
+                    expanding = null;
+                    surfaceBusy.set(false);
+                    park();
                 }
                 return;
             }
-            running.execute(() -> {
-                try {
-                    chunks.clear(); deadline = System.nanoTime() + 90_000_000_000L;
-                    VanillaVerifier.buildSurface(this, dimension, x, z, 64);
-                } catch (Exception error) {
-                    org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Surface preview stopped", error);
-                } finally { surfaceBusy.set(false);if(pauseSurface&&!mapBusy.get())park(); }
-            });
+            running.execute(() -> buildSurface(request));
+        }
+
+        private void buildSurface(SurfaceRequest request) {
+            try {
+                chunks.clear();
+                deadline = System.nanoTime() + 90_000_000_000L;
+                VanillaVerifier.buildSurface(this, request.dimension(), request.x(), request.z(), 64);
+            } catch (Exception error) {
+                org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Surface preview stopped", error);
+            } finally {
+                finishSurfaceWork();
+            }
+        }
+
+        private void finishSurfaceWork() {
+            surfaceBusy.set(false);
+            if (pauseSurface && !mapBusy.get()) park();
         }
         public boolean matches(SearchResult other, ParsedQuery conditions, SearchConfig options) {
             return !mapOnly && !joined && !cancelled && result.seed == other.seed && (result.centerX == other.centerX && result.centerZ == other.centerZ
-                        || confirmedResult != null && confirmedResult.centerX == other.centerX && confirmedResult.centerZ == other.centerZ)
+                        || resolvedResult != null && resolvedResult.centerX == other.centerX && resolvedResult.centerZ == other.centerZ)
                     && query.normalized().equals(conditions.normalized())
                     && query.ignoredWords().equals(conditions.ignoredWords())
                     && config.searchCenter() == options.searchCenter()
@@ -440,24 +601,31 @@ public final class PreviewWorld {
         private void monitor() {
             long timeout = System.nanoTime() + 120_000_000_000L;
             while (!cancelled && server != null && !server.isReady() && server.isRunning() && System.nanoTime() < timeout) {
-                try { Thread.sleep(50); } catch (InterruptedException error) { Thread.currentThread().interrupt(); return; }
+                try { Thread.sleep(50); } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
             if (cancelled) return;
-            if (server == null || !server.isReady()) { error("Local server startup failed or timed out"); cancel(); return; }
-            deadline = System.nanoTime() + 90_000_000_000L;
-            if (expanding != null) {
-                var center = expanding; expanding = null;
-                server.execute(() -> {
-                    try { chunks.clear(); VanillaVerifier.buildSurface(this, center.dimension(), center.x(), center.z(), 64); }
-                    catch (Exception error) { org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Surface expansion stopped", error); }
-                    finally { surfaceBusy.set(false);if(pauseSurface&&!mapBusy.get())park(); }
-                });
+            if (server == null || !server.isReady()) {
+                error("Local server startup failed or timed out");
+                cancel();
                 return;
             }
-            if(mapOnly){
-                var spawn=server.getRespawnData().pos();
-                summary=new VerificationSummary(VerificationSummary.Status.PARTIAL,spawn.getX(),spawn.getY(),spawn.getZ(),
-                        List.of("Map preview only; no search conditions verified"),"Map preview ready");
+            deadline = System.nanoTime() + 90_000_000_000L;
+            if (surfaceBusy.get()) {
+                var request = expanding;
+                expanding = null;
+                if (request == null) finishSurfaceWork();
+                else server.execute(() -> buildSurface(request));
+                return;
+            }
+            if (mapOnly) {
+                var spawn = server.getRespawnData().pos();
+                var mapSummary = new VerificationSummary(VerificationSummary.Status.PARTIAL, spawn.getX(), spawn.getY(), spawn.getZ(),
+                        List.of("Map preview only; no search conditions verified"), "Map preview ready");
+                if (!query.isEmpty() && config.searchCenter() == SearchConfig.SearchCenter.SPAWN) recordResult(mapSummary);
+                summary = mapSummary;
                 return;
             }
             summary = new VerificationSummary(VerificationSummary.Status.VERIFYING, 0, 0, 0, List.of(), "");
@@ -483,8 +651,16 @@ public final class PreviewWorld {
             if (cancelled) throw new CancellationException("Verification cancelled");
             if (System.nanoTime() > deadline) throw new BudgetExceeded("Verification time budget reached");
             Runtime memory = Runtime.getRuntime();
-            if (memory.maxMemory() - memory.totalMemory() + memory.freeMemory() < 192L * 1024 * 1024)
-                throw new BudgetExceeded("Verification stopped to keep 192 MiB of Java heap headroom");
+            long reserve = 192L * 1024 * 1024;
+            if (memory.maxMemory() - memory.totalMemory() + memory.freeMemory() >= reserve) return;
+            long now = System.nanoTime();
+            if (runningRelief && now - lastReliefCollection >= TimeUnit.SECONDS.toNanos(8)) {
+                lastReliefCollection = now;
+                // recheck the reserve after unreachable chunk and mesh data has been collected
+                memory.gc();
+            }
+            if (memory.maxMemory() - memory.totalMemory() + memory.freeMemory() < reserve)
+                throw new BudgetExceeded("Verification stopped to keep 192 MiB of Java heap headroom", true);
         }
 
         public net.minecraft.world.level.chunk.ChunkAccess chunk(int x, int z, net.minecraft.world.level.chunk.status.ChunkStatus status) {
@@ -492,20 +668,34 @@ public final class PreviewWorld {
         }
         public net.minecraft.world.level.chunk.ChunkAccess chunk(net.minecraft.server.level.ServerLevel level, int x, int z,
                 net.minecraft.world.level.chunk.status.ChunkStatus status) {
+            trackChunk(level, x, z, status);
+            var cache = level.getChunkSource();
+            return awaitChunk(cache, cache.getChunkFuture(x, z, status, true))
+                    .orElseThrow(() -> new IllegalStateException("Chunk generation failed"));
+        }
+
+        private void trackChunk(net.minecraft.server.level.ServerLevel level, int x, int z,
+                                net.minecraft.world.level.chunk.status.ChunkStatus status) {
             checkpoint();
             var key = new ChunkKey(level.dimension().identifier().toString(), x, z);
             if (!chunks.contains(key) && chunks.size() >= 128) throw new BudgetExceeded("128-chunk verification budget reached");
             chunks.add(key);
             if (verificationFullChunks != null
                     && status == net.minecraft.world.level.chunk.status.ChunkStatus.FULL) verificationFullChunks.add(key);
-            var cache = level.getChunkSource();
-            var future = cache.getChunkFuture(x, z, status, true);
+        }
+
+        private <T> T awaitChunk(net.minecraft.server.level.ServerChunkCache cache, CompletableFuture<T> future) {
+            return awaitChunk(cache, future, () -> false);
+        }
+
+        private <T> T awaitChunk(net.minecraft.server.level.ServerChunkCache cache, CompletableFuture<T> future, java.util.function.BooleanSupplier abort) {
             while (!future.isDone()) {
+                if (abort.getAsBoolean()) throw new CancellationException("Relief page cancelled");
                 checkpoint();
                 if (!cache.pollTask()) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
             }
             checkpoint();
-            return future.join().orElseThrow(() -> new IllegalStateException("Chunk generation failed"));
+            return future.join();
         }
 
         void surface(DimensionSpace dimension, SurfaceSnapshot snapshot) {
@@ -515,9 +705,15 @@ public final class PreviewWorld {
         }
 
         public void join() throws Exception {
+            join(error -> org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Could not open accepted world", error));
+        }
+
+        public void join(java.util.function.Consumer<Exception> onError) throws Exception {
             if (mapOnly || cancelled || joined || joinRequested || !summary.terminal() || summary.status() != VerificationSummary.Status.PASS) return;
             if(!parked||closing.get()||server!=null||surfaceBusy.get()||mapBusy.get()){
-                joinRequested=true;pendingSurface=null;pauseSurface=true;
+                joinRequested=true;
+                pendingSurface=null;
+                pauseSurface=true;
                 cancelMapWork("Opening accepted world");
                 if(!parked&&!surfaceBusy.get()&&!mapBusy.get())park();
                 Thread wait=new Thread(()->{
@@ -525,11 +721,18 @@ public final class PreviewWorld {
                     while((!parked||closing.get()||server!=null)&&!cancelled&&System.nanoTime()<until)java.util.concurrent.locks.LockSupport.parkNanos(10_000_000);
                     Minecraft.getInstance().execute(()->{
                         joinRequested=false;
-                        if(cancelled||closing.get()||server!=null)return;
-                        try{join();}catch(Exception error){org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Could not open accepted world",error);}
+                        if (cancelled) return;
+                        if (!parked || closing.get() || server != null) {
+                            onError.accept(new java.util.concurrent.TimeoutException("Preview server did not release the world"));
+                            return;
+                        }
+                        try { join(onError); }
+                        catch (Exception error) { onError.accept(error); }
                     });
                 },"WyWF-World-Open");
-                wait.setDaemon(true);wait.start();return;
+                wait.setDaemon(true);
+                wait.start();
+                return;
             }
             String version = net.minecraft.SharedConstants.getCurrentVersion().id();
             SavedWorldMaps.write(directory, new SavedWorldMap(UUID.randomUUID().toString(),
@@ -545,7 +748,8 @@ public final class PreviewWorld {
             PreviewDirectory.accept(directory);
             try{directory=PreviewDirectory.promote(directory,WorldSplashes.choose());}
             catch(java.io.IOException error){org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Could not apply splash world name; keeping accepted save {}",directory,error);}
-            joined = true; retained.remove(this);
+            joined = true;
+            retained.remove(this);
             for (Session other : retained) other.cancel();
             if (parked) {
                 new WorldOpenFlows(Minecraft.getInstance(), Minecraft.getInstance().getLevelSource()).openWorld(
@@ -562,7 +766,12 @@ public final class PreviewWorld {
         }
         public synchronized void cancel() {
             if (joined) return;
-            cancelled = true;pendingSurface=null;surfaceCache.clear();endSurfaceCache.clear();endSurface=null; retained.remove(this);
+            cancelled = true;
+            pendingSurface=null;
+            surfaceCache.clear();
+            endSurfaceCache.clear();
+            endSurface=null;
+            retained.remove(this);
             cancelMapWork("Map preview closed");
             if (active.get() == this) PreviewScreenGuard.loading = false;
             stop();
@@ -573,7 +782,14 @@ public final class PreviewWorld {
                 while (booting == this) java.util.concurrent.locks.LockSupport.parkNanos(10_000_000);
                 IntegratedServer running = server;
                 try {
-                    if (running != null && !running.isStopped()) running.halt(true);
+                    if (running != null && !running.isStopped()) {
+                        if (cancelled) {
+                            // integratedServer.halt calls executeBlocking before signalling stop
+                            // run it on the server itself, and wait only on this cleanup thread
+                            running.execute(() -> running.halt(false));
+                            running.getRunningThread().join();
+                        } else running.halt(true);
+                    }
                     if (running == null) {
                         try {
                             if (stem != null) stem.close();
@@ -590,11 +806,16 @@ public final class PreviewWorld {
                             org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Preview server is still running for {}", directory);
                             return;
                         }
-                        server = null; storage = null; packs = null; stem = null;
+                        server = null;
+                        storage = null;
+                        packs = null;
+                        stem = null;
                         if (cancelled) {
                             progress = null;
                             surface = null;
-                            surfaceCache.clear();endSurfaceCache.clear();endSurface=null;
+                            surfaceCache.clear();
+                            endSurfaceCache.clear();
+                            endSurface=null;
                         }
                         if (parked && !cancelled) retained.addIfAbsent(this);
                         else PreviewDirectory.discard(Minecraft.getInstance().getLevelSource().getBaseDir(), directory);
@@ -607,7 +828,8 @@ public final class PreviewWorld {
                     }
                 }
             }, "WyWF-Preview-Cleanup");
-            cleanup.setDaemon(true); cleanup.start();
+            cleanup.setDaemon(true);
+            cleanup.start();
         }
         public boolean parked() { return parked; }
     }
@@ -615,7 +837,16 @@ public final class PreviewWorld {
         public BusyException(){super("Verifier already active");}
     }
     public static final class BudgetExceeded extends RuntimeException {
-        public BudgetExceeded(String message) { super(message); }
+        private final boolean heapPressure;
+
+        public BudgetExceeded(String message) { this(message, false); }
+
+        private BudgetExceeded(String message, boolean heapPressure) {
+            super(message);
+            this.heapPressure = heapPressure;
+        }
+
+        public boolean heapPressure() { return heapPressure; }
     }
     private PreviewWorld() {}
 }

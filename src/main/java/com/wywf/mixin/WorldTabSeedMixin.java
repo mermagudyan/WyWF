@@ -20,12 +20,13 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 @Mixin(targets = "net.minecraft.client.gui.screens.worldselection.CreateWorldScreen$WorldTab")
 public abstract class WorldTabSeedMixin {
     @Shadow @Final private EditBox seedEdit;
-    @Shadow @Final private CreateWorldScreen this$0;
+    @Unique private CreateWorldScreen wywf$creator;
     @Unique private final SearchDraft wywf$draft = new SearchDraft();
     @Unique private SearchConstructorScreen wywf$constructor;
 
     @org.spongepowered.asm.mixin.injection.Inject(method="<init>", at=@At("TAIL"))
     private void wywf$syncSeed(CreateWorldScreen creator, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        wywf$creator = creator;
         creator.getUiState().addListener(state -> {
             if(!seedEdit.getValue().equals(state.getSeed())) seedEdit.setValue(state.getSeed());
         });
@@ -38,7 +39,7 @@ public abstract class WorldTabSeedMixin {
         seedEdit.setMaxLength(20000);
         LinearLayout row = LinearLayout.horizontal().spacing(4);
         Button open = new com.wywf.client.ConstructorCompassButton(b -> {
-            wywf$constructor = SearchConstructorScreen.forCreator(this$0, seedEdit::setValue, wywf$draft);
+            wywf$constructor = SearchConstructorScreen.forCreator(wywf$creator, seedEdit::setValue, wywf$draft);
             Minecraft.getInstance().setScreenAndShow(wywf$constructor);
         });
         open.setTooltip(Tooltip.create(SearchConstructorScreen.label("open")));

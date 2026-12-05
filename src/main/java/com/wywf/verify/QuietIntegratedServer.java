@@ -19,6 +19,27 @@ final class QuietIntegratedServer extends IntegratedServer {
         super(thread, client, storage, packs, stem, rules, services, listener);
         this.owner = owner;
     }
+    private boolean starting;
+
+    @Override protected boolean initServer() {
+        starting = true;
+        try {
+            return super.initServer();
+        } finally {
+            starting = false;
+        }
+    }
+
+    @Override public boolean saveEverything(boolean silent, boolean flush, boolean force) {
+        // the throwaway server has no players yet. Parked worlds still use the normal save on shutdown
+        return !starting && super.saveEverything(silent, flush, force);
+    }
+
+    @Override public boolean saveAllChunks(boolean silent, boolean flush, boolean force) {
+        // a cancelled preview is discarded after the server closes its storage
+        return (owner == null || !owner.cancelled()) && super.saveAllChunks(silent, flush, force);
+    }
+
     @Override protected void onServerCrash(CrashReport report) {
         if (owner.joined()) super.onServerCrash(report);
         else owner.error("Local verifier crashed: " + report.getTitle());

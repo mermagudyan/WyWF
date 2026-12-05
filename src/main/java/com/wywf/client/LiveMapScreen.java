@@ -1,5 +1,7 @@
 package com.wywf.client;
 
+import dev.diylib.client.ui.DiyContextMenu;
+import dev.diylib.client.ui.DiyVanillaButton;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.wywf.WYWFClient;
 import com.wywf.core.ConfigStore;
@@ -9,9 +11,9 @@ import com.wywf.map.*;
 import com.wywf.verify.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.tabs.TabNavigationBar;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.components.tabs.MenuTabBar;
 import net.minecraft.client.gui.components.tabs.Tab;
 import net.minecraft.client.gui.components.tabs.TabManager;
 import net.minecraft.client.gui.layouts.FrameLayout;
@@ -37,27 +39,31 @@ final class LiveMapScreen extends Screen {
     private final int playerX, playerZ;
     private final boolean full;
     private final DimensionSpace dimension;
+    private final java.nio.file.Path gatewayWorld;
     private final BiomeMapCanvas overview;
     private final StructureLayers structures;
     private final FitPreview fit = new FitPreview();
     private final MapImage coverage = new MapImage();
-    private final Map<Long, MapImage> images = new LinkedHashMap<>();
+    private final SurfaceTiles surfaceTiles;
     private final CompletableFuture<Optional<SavedWorldMap>> saved;
+    private CompletableFuture<Optional<SavedWorldMaps.Discoveries>> savedDiscoveries;
     private SavedWorldMap metadata;
     private FitPreview.Result fitted;
     private Map<Long, SurfaceSnapshot> visible = Map.of();
-    private MenuTabBar navigation;
+    private TabNavigationBar navigation;
     private View view = View.GENERAL;
     private int terrain, x, y, mapWidth, mapHeight, footer, ticks;
     private long revision = -1;
     private boolean drag, borders;
+    private final Set<Long> gatewayPages = new LinkedHashSet<>();
+    private CompletableFuture<SavedSurfaceReader.GatewayPage> savedGateways;
     private int gatewayScan, gatewayScanX = Integer.MIN_VALUE, gatewayScanZ = Integer.MIN_VALUE, gatewayScanRadius;
 
     private record MapTab(View view, Component getTabTitle) implements Tab {
         @Override public Component getTabExtraNarration() {
             return Component.empty();
         }
-        @Override public Layout getLayout() {
+        public Layout getLayout() {
             return new FrameLayout();
         }
         @Override public void visitChildren(java.util.function.Consumer<net.minecraft.client.gui.components.AbstractWidget> visitor) {}
@@ -77,21 +83,35 @@ final class LiveMapScreen extends Screen {
         super(MapTexts.label("live_map"));
         this.parent = parent;
         this.atlas = atlas;
-        playerX = client.player.getBlockX(); playerZ = client.player.getBlockZ();
+        surfaceTiles = atlas.topImages();
+        playerX = client.player.getBlockX();
+        playerZ = client.player.getBlockZ();
         var id = client.level.dimension().identifier().toString();
         dimension = Arrays.stream(DimensionSpace.values()).filter(d -> d.id.equals(id)).findFirst().orElse(null);
         var server = client.getSingleplayerServer();
-        full = server != null && server.getWorldData().isAllowCommands() && dimension != null;
+        full = server != null && dimension != null;
         viewport = new MapViewport(playerX + .5, playerZ + .5, full ? 2 : 0.5);
         if (full) {
             long seed = server.overworld().getSeed();
             var source = new SearchResult(seed, playerX, playerZ, playerX, playerZ, "", List.of(), List.of(), "");
             structures = new StructureLayers(source);
             var directory = server.getWorldPath(LevelResource.ROOT);
-            structures.preferences(directory.resolve("wywf/live-layers.json"));
-            overview = new BiomeMapCanvas(source, 512, viewport, structures);
+            gatewayWorld = dimension == DimensionSpace.END ? directory : null;
+            structures.worldPreferences(directory);
+            var level = server.getLevel(client.level.dimension());
+            if (level != null) structures.confirmation(markers -> com.wywf.verify.MapDiscovery.confirmLive(server, level, markers));
+            overview = new BiomeMapCanvas(source, 512, viewport, structures, atlas.biomeImages());
             overview.settings(ConfigStore.load());
             overview.dimension(dimension);
+            overview.visitedStructures(atlas::visitedStructure);
+            savedDiscoveries = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return SavedWorldMaps.readDiscoveries(directory, seed, net.minecraft.SharedConstants.getCurrentVersion().id());
+                } catch (java.io.IOException error) {
+                    WYWFClient.LOGGER.warn("Could not read saved map discoveries", error);
+                    return Optional.empty();
+                }
+            });
             saved = CompletableFuture.supplyAsync(() -> {
                 try {
                     return SavedWorldMaps.read(directory, WYWFClient.parser(), net.minecraft.SharedConstants.getCurrentVersion().id());
@@ -103,6 +123,7 @@ final class LiveMapScreen extends Screen {
         } else {
             structures = null;
             overview = null;
+            gatewayWorld = null;
             saved = CompletableFuture.completedFuture(Optional.empty());
         }
     }
@@ -120,11 +141,9 @@ final class LiveMapScreen extends Screen {
                 new MapTab(View.SURFACE, MapTexts.label("layer_surface"))));
         if (dimension != DimensionSpace.NETHER && dimension != DimensionSpace.END)
             tabs.add(new MapTab(View.TERRAIN, MapTexts.label("live_terrain")));
-        navigation = addRenderableWidget(MenuTabBar.builder(manager, width)
-                .addTabs(tabs.toArray(MapTab[]::new)).build());
-        navigation.arrangeElements(width);
+        navigation = addRenderableWidget(ClientPlatform.navigation(manager, width, tabs.toArray(MapTab[]::new)));
         navigation.selectTab(view.ordinal(), false);
-        y = navigation.getHeight() + 5;
+        y = navigation.getRectangle().height() + 5;
         footer = height - 38;
         x = INSET;
         mapWidth = Math.max(1, width - x - INSET);
@@ -132,47 +151,49 @@ final class LiveMapScreen extends Screen {
         viewport.resize(mapWidth, mapHeight);
         if (overview != null) {
             overview.bounds(x, y, mapWidth, mapHeight);
+            overview.borders(borders);
             overview.resume();
             overview.dirty();
         }
         if (view == View.GENERAL) initGeneral();
         if (view == View.TERRAIN) {
             int w = Math.min(142, width / 3);
-            addRenderableWidget(Button.builder(layerName(), b -> {
+            addRenderableWidget(DiyVanillaButton.builder(layerName(), b -> {
                 terrain = (terrain + 1) % terrainCount();
                 b.setMessage(layerName());
                 invalidate();
             }).bounds(INSET, footer + 9, w, 20).build());
         }
         int doneWidth = Math.min(150, width / 3);
-        addRenderableWidget(Button.builder(
+        addRenderableWidget(DiyVanillaButton.builder(
                 net.minecraft.network.chat.CommonComponents.GUI_DONE, b -> onClose())
                 .bounds((width - doneWidth) / 2, footer + 9, doneWidth, 20).build());
         invalidate();
     }
 
+    private DiyContextMenu context;
+
     private void initGeneral() {
-        int row = footer - 23, w = Math.min(106, (width - 32) / 5);
+        int row = footer - 23, count = !full ? 2 : metadata == null ? 3 : 4;
+        int w = Math.max(1, Math.min(106, (width - 32) / count));
         int center = (width - w) / 2, step = w + 4;
-        addRenderableWidget(Button.builder(borderLabel(), b -> {
+        addRenderableWidget(DiyVanillaButton.builder(borderLabel(), b -> {
             borders = !borders;
             b.setMessage(borderLabel());
             if (overview != null) overview.borders(borders);
             invalidate();
-        }).bounds(center - (full ? 2 * step : step / 2), row, w, 20).build());
-        addRenderableWidget(Button.builder(MapTexts.label("reset"), b -> {
+        }).bounds(center - (count - 1) * step / 2, row, w, 20).build());
+        addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("reset"), b -> {
             viewport.reset(playerX + .5, playerZ + .5, full ? 2 : .5);
             if (overview != null) overview.dirty();
-        }).bounds(center + (full ? -step : step / 2), row, w, 20).build());
+        }).bounds(center - (count - 3) * step / 2, row, w, 20).build());
         if (!full) return;
-        addRenderableWidget(Button.builder(MapTexts.label("structures_short"), b ->
+        addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("structures_short"), b ->
                 minecraft.setScreenAndShow(new StructureLayersScreen(this, structures)))
-                .bounds(center, row, w, 20).build());
-        addRenderableWidget(Button.builder(MapTexts.label("ftp_find"), b -> FtpScreen.openLive(minecraft))
-                .bounds(center + step, row, w, 20).tooltip(Tooltip.create(MapTexts.label("ftp_loaded_help"))).build());
-        if (metadata != null) addRenderableWidget(Button.builder(ResultTexts.label("details"), b ->
+                .bounds(center + (5 - count) * step / 2, row, w, 20).build());
+        if (metadata != null) addRenderableWidget(DiyVanillaButton.builder(ResultTexts.label("details"), b ->
                 minecraft.setScreenAndShow(new CandidateDetailsScreen(this, metadata)))
-                .bounds(center + 2 * step, row, w, 20).build());
+                .bounds(center + 3 * step / 2, row, w, 20).build());
     }
 
     private Component borderLabel() {
@@ -193,19 +214,29 @@ final class LiveMapScreen extends Screen {
     }
 
     private void invalidate() {
-        closeImages(); revision = -1;
+        revision = -1;
     }
 
     @Override public void tick() {
+        if (savedDiscoveries != null && savedDiscoveries.isDone()) {
+            savedDiscoveries.getNow(Optional.empty()).ifPresent(discoveries -> {
+                discoveries.anchors().forEach(a -> structures.verified(a.structureId(), a.x(), a.z(),
+                        a.minX(), a.minZ(), a.maxX(), a.maxZ()));
+                discoveries.features().forEach(structures::feature);
+            });
+            savedDiscoveries = null;
+        }
         if (full && metadata == null && saved.isDone() && !saved.isCompletedExceptionally()) {
             metadata = saved.getNow(Optional.empty()).orElse(null);
             if (metadata != null) {
+                structures.includeSearchResult(metadata.result());
                 structures.distanceTerms(metadata.query());
                 metadata.anchors().forEach(structures::matched);
                 if (view == View.GENERAL) rebuildWidgets();
             }
         }
         if (overview != null) {
+            overview.recordedBiomes(atlas.surfaces());
             overview.layer(layer());
             overview.temperature(layer() == SurfaceColors.Layer.TEMPERATURE);
             overview.water(layer() == SurfaceColors.Layer.WATER);
@@ -219,10 +250,16 @@ final class LiveMapScreen extends Screen {
                 }
             }
         }
-        if (full && dimension == DimensionSpace.END && structures.enabled.contains(EndReturnGateways.ID))
+        if (gatewayWorld != null && structures.enabled.contains(EndReturnGateways.ID)) {
             scanLoadedGateways();
-        if (revision != atlas.revision() || ++ticks % 8 == 0 || drag)
+            scanSavedGateways();
+        }
+        ticks++;
+        if (revision != atlas.revision() || ticks % 4 == 0 || drag)
             refreshTiles();
+        if (!full || layer() == SurfaceColors.Layer.SURFACE)
+            surfaceTiles.update(atlas.surfaces(), null, viewport,
+                    full ? SurfaceColors.Layer.SURFACE : layer(), borders, mapWidth, mapHeight);
     }
 
     private void scanLoadedGateways() {
@@ -250,34 +287,49 @@ final class LiveMapScreen extends Screen {
         }
     }
 
+    private void scanSavedGateways() {
+        if (savedGateways != null) {
+            if (!savedGateways.isDone()) return;
+            if (!savedGateways.isCompletedExceptionally()) savedGateways.join().features().forEach(structures::feature);
+            savedGateways = null;
+        }
+        if (ticks % 6 != 0 || drag) return;
+        var window = EndReturnGateways.scanWindow(viewport);
+        double distance = Double.POSITIVE_INFINITY;
+        int pageX = 0, pageZ = 0;
+        for (int z = window.z(); z < window.z() + window.height(); z += 64) {
+            for (int x = window.x(); x < window.x() + window.width(); x += 64) {
+                if (!EndReturnGateways.mayContainPage(x, z) || gatewayPages.contains(SurfaceCache.key(x, z))) continue;
+                double candidate = EndReturnGateways.pageDistance(viewport, x, z);
+                if (candidate < distance) {
+                    distance = candidate;
+                    pageX = x;
+                    pageZ = z;
+                }
+            }
+        }
+        if (!Double.isFinite(distance)) return;
+        if (gatewayPages.size() >= EndReturnGateways.MAX_SCANNED_PAGES) gatewayPages.remove(gatewayPages.iterator().next());
+        gatewayPages.add(SurfaceCache.key(pageX, pageZ));
+        int x = pageX, z = pageZ;
+        savedGateways = com.wywf.core.MapBackground.io(() -> SavedSurfaceReader.endReturnGateways(gatewayWorld, x, z));
+    }
+
     private void refreshTiles() {
         revision = atlas.revision();
-        if (full && layer() != SurfaceColors.Layer.SURFACE) { visible = Map.of();
+        var layer = layer();
+        if (full && layer != SurfaceColors.Layer.SURFACE && layer != SurfaceColors.Layer.BIOMES) {
+            visible = Map.of();
             return;
         }
-        visible = atlas.visible(((int)Math.floor(viewport.worldX(0))) & ~15,
+        visible = atlas.visible(full, ((int)Math.floor(viewport.worldX(0))) & ~15,
                 ((int)Math.floor(viewport.worldZ(0))) & ~15, (int)Math.ceil(viewport.worldX(mapWidth)),
                 (int)Math.ceil(viewport.worldZ(mapHeight)), viewport.x(), viewport.z());
-        images.entrySet().removeIf(entry -> {
-            if (visible.containsKey(entry.getKey()))
-                return false;
-            entry.getValue().close();
-            return true;
-        });
-        int budget = 16;
-        for (var entry : visible.entrySet()) {
-            if (images.containsKey(entry.getKey()))
-                continue;
-            var image = new MapImage();
-            image.upload(16, 16, SurfaceColors.raster(entry.getValue(), layer(), borders));
-            images.put(entry.getKey(), image);
-            if (--budget == 0)
-                break;
-        }
+
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
-        int header = navigation.getHeight();
+        int header = navigation.getRectangle().height();
         g.blit(RenderPipelines.GUI_TEXTURED, CreateWorldScreen.TAB_HEADER_BACKGROUND,
                 0, 0, 0, 0, width, header, 16, 16);
         g.blit(RenderPipelines.GUI_TEXTURED, Screen.FOOTER_SEPARATOR, 0, footer, 0, 0, width, 2, 32, 2);
@@ -287,12 +339,8 @@ final class LiveMapScreen extends Screen {
         if (overview != null)
             overview.drawBase(g);
         g.enableScissor(x, y, x + mapWidth, y + mapHeight);
-        for (var entry : visible.entrySet()) {
-            var tile = entry.getValue();
-            var image = images.get(entry.getKey());
-            if (image == null) continue;
-            drawImage(g, image, tile.x(), tile.z(), 16, 16);
-        }
+        if (!full || layer() == SurfaceColors.Layer.SURFACE)
+            surfaceTiles.draw(g, viewport, x, y);
         if (layer() == SurfaceColors.Layer.MATCH && fitted != null) {
             var area = fitted.map();
             drawImage(g, coverage, area.x(), area.z(), area.width() * area.step(), area.height() * area.step());
@@ -303,27 +351,28 @@ final class LiveMapScreen extends Screen {
         }
         var marker = MapPointer.project(viewport.pixelX(playerX + .5), viewport.pixelZ(playerZ + .5),
                 mapWidth - 1, mapHeight - 1, 0);
-        int px = x + marker.x(), pz = y + marker.y();
-        g.fill(px - 5, pz, px + 6, pz + 1, 0xFFFFFFFF);
-        g.fill(px, pz - 5, px + 1, pz + 6, 0xFFFFFFFF);
         g.disableScissor();
+        BiomeMapCanvas.drawCrossAt(g, x + marker.x(), y + marker.y(), "YOU", x, y, mapWidth, mapHeight);
         String source = full ? MapTexts.text("live_full") : MapTexts.text("live_visited");
         String guide = full ? source : MapTexts.text("live_explore");
         if (inside(mx, my)) {
             int wx = (int)Math.floor(viewport.worldX(mx - x)), wz = (int)Math.floor(viewport.worldZ(my - y));
             var tile = visible.get(SurfaceCache.key(wx, wz));
             String biome = tile == null ? null : tile.biomes()[tile.index(wx, wz)];
+            String coordinates = MapTexts.coordinates(wx, wz);
             if (overview != null && biome == null) {
                 var cell = overview.hovered(mx, my);
                 if (cell != null) biome = cell.id();
             }
             String feature = overview == null ? null : overview.markerHover(mx, my);
-            if (feature != null) guide = feature;
-            else if (biome != null) guide = source + " · " + ResultTexts.name(biome) + " · X " + wx + " Z " + wz;
+            if (feature != null) guide = coordinates + " · " + feature;
+            else if (biome != null) guide = coordinates + " · " + ResultTexts.name(biome);
+            else guide = coordinates + " · " + guide;
         }
         g.centeredText(font, font.plainSubstrByWidth(guide, mapWidth), x + mapWidth / 2,
                 y + mapHeight + 4, 0xFFFFFFFF);
         super.extractRenderState(g, mx, my, tick);
+        if (context != null) context.draw(g, mx, my);
     }
 
     private void drawImage(GuiGraphicsExtractor g, MapImage image, int wx, int wz, int w, int h) {
@@ -335,30 +384,68 @@ final class LiveMapScreen extends Screen {
         return mx >= x && my >= y && mx < x + mapWidth && my < y + mapHeight;
     }
 
+    private void showContext(double mouseX, double mouseY) {
+        int wx = (int)Math.floor(viewport.worldX(mouseX - x)), wz = (int)Math.floor(viewport.worldZ(mouseY - y));
+        context = new DiyContextMenu(font, width, height, mouseX, mouseY, List.of(
+                new DiyContextMenu.Entry(MapTexts.label("center_here"), () -> {
+                    context = null;
+                    viewport.reset(wx, wz, viewport.scale());
+                    if (overview != null) overview.dirty();
+                }),
+                new DiyContextMenu.Entry(MapTexts.label("map_copy_coordinates"), () -> {
+                    minecraft.keyboardHandler.setClipboard(MapTexts.clipboardCoordinates(wx, wz));
+                    context = null;
+                })));
+    }
+
+    @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (DiyContextMenu.keyboardShortcut(event)) {
+            showContext(x + mapWidth / 2.0, y + mapHeight / 2.0);
+            return true;
+        }
+        if (context != null) {
+            if (event.isEscape()) { context = null; return true; }
+            if (context.key(event)) return true;
+        }
+        return super.keyPressed(event);
+    }
+
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean keyboard) {
-        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && inside(event.x(), event.y())) { drag = true; return true; }
+        if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && inside(event.x(), event.y())) {
+            showContext(event.x(), event.y());
+            return true;
+        }
+        if (context != null) {
+            if (context.click(event)) return true;
+            context = null;
+        }
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && inside(event.x(), event.y())) {
+            drag = true;
+            return true;
+        }
         return super.mouseClicked(event, keyboard);
     }
     @Override public boolean mouseReleased(MouseButtonEvent event) {
-        drag = false; return super.mouseReleased(event);
+        drag = false;
+        return context != null && context.release() || super.mouseReleased(event);
     }
     @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (context != null && context.drag(event.y())) return true;
         if (!drag) return super.mouseDragged(event, dx, dy);
         viewport.pan(dx, dy);
         if (overview != null) overview.dirty();
         return true;
     }
     @Override public boolean mouseScrolled(double mx, double my, double h, double v) {
+        if (context != null && context.scroll(mx, my, v)) return true;
         if (!inside(mx, my)) return super.mouseScrolled(mx, my, h, v);
+        context = null;
         viewport.zoomSmooth(v, mx - x, my - y);
         return true;
     }
 
-    private void closeImages() {
-        images.values().forEach(MapImage::close); images.clear();
-    }
     @Override public void removed() {
-        closeImages();
+        context = null;
         visible = Map.of();
         revision = -1;
         coverage.close();

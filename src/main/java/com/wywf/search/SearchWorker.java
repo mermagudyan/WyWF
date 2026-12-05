@@ -145,6 +145,11 @@ public final class SearchWorker implements Runnable {
 
     private record ClosePlacement(long base, List<int[]> positions, List<int[]> nearOrigin) {}
 
+    static boolean priorityDistance(ParsedQuery.Term term, int limit) {
+        return (term.modifier == Modifier.IN || term.modifier == Modifier.BETWEEN && term.betweenMin == 0)
+                && TargetDistance.radius(term, 0) <= limit;
+    }
+
     private void prioritizeCloseMatches(SearchConfig.SearchCenter center) {
         if (!query.estimated() || query.hasAlternatives()) return;
         ParsedQuery.Term structure = null;
@@ -152,13 +157,12 @@ public final class SearchWorker implements Runnable {
         for (var term : query.terms()) {
             if (DimensionSpace.external(term) || term.loot != null || !term.tags.empty()) return;
             if (term.category == KeywordDictionary.Category.STRUCTURE) {
-                if (structure != null || !(term.modifier == Modifier.SOME
-                        || term.modifier == Modifier.BETWEEN && term.betweenMin == 0 && term.betweenMax <= 128)) return;
+                if (structure != null || !(term.modifier == Modifier.SOME || priorityDistance(term, 128))) return;
                 structure = term;
             } else {
                 if (term.category != KeywordDictionary.Category.BIOME
-                        || term.modifier != Modifier.BETWEEN || term.betweenMax > PRIORITY_BIOME_RADIUS) return;
-                if (nearbyBiome == null || term.betweenMax < nearbyBiome.betweenMax) nearbyBiome = term;
+                        || !priorityDistance(term, PRIORITY_BIOME_RADIUS)) return;
+                if (nearbyBiome == null || TargetDistance.radius(term, 0) < TargetDistance.radius(nearbyBiome, 0)) nearbyBiome = term;
             }
         }
         if (structure == null) return;
@@ -183,7 +187,7 @@ public final class SearchWorker implements Runnable {
         boolean spawn = center == SearchConfig.SearchCenter.SPAWN;
         int cachedRadius = (radius + 15) / 16 + (spawn ? SeedValidator.SPAWN_DRIFT_BLOCKS / 16 : 0);
         var biomeProbe = spawn && nearbyBiome != null ? new VanillaBiomeChecker() : null;
-        int probeRadius = nearbyBiome == null ? 0 : (radius + nearbyBiome.betweenMax + 15) / 16;
+        int probeRadius = nearbyBiome == null ? 0 : (radius + TargetDistance.radius(nearbyBiome, 0) + 15) / 16;
         int baseCount = biomeProbe == null ? PRIORITY_ORIGIN_BASES : PRIORITY_SPAWN_BASES;
         if (biomeProbe != null && threadCount >= 4 && threadIndex == threadCount - 1) return;
         List<ClosePlacement> bases = new ArrayList<>(baseCount);
@@ -323,20 +327,9 @@ public final class SearchWorker implements Runnable {
 
                     globalSeedCursor.incrementAndGet();
                     localChecked++;
-                    progress.onSeedChecked();
-                    logOutcome(seed, outcome);
-
-                    if (outcome.accepted) {
-                        reportFound(outcome.result, false);
-                        if (enoughCandidates()) return;
-                    }
+                    if (recordOutcome(seed, outcome)) return;
                 } catch (Throwable t) {
-                    globalSeedCursor.incrementAndGet();
-                    progress.onSeedDiscarded();
-                    if (FIRST_ERROR_LOGGED.compareAndSet(false, true)) {
-                        LOGGER.error("[thread {}] FIRST seed {} discarded due to error:", threadIndex, seed, t);
-                    }
-                    LOGGER.debug("[thread {}] seed {} discarded due to error: {}", threadIndex, seed, t.toString());
+                    discardOnError(seed, t);
                 }
             }
         }
@@ -398,20 +391,9 @@ public final class SearchWorker implements Runnable {
 
                 globalSeedCursor.incrementAndGet();
                 localChecked++;
-                progress.onSeedChecked();
-                logOutcome(seed, outcome);
-
-                if (outcome.accepted) {
-                    reportFound(outcome.result, false);
-                    if (enoughCandidates()) return;
-                }
+                if (recordOutcome(seed, outcome)) return;
             } catch (Throwable t) {
-                globalSeedCursor.incrementAndGet();
-                progress.onSeedDiscarded();
-                if (FIRST_ERROR_LOGGED.compareAndSet(false, true)) {
-                    LOGGER.error("[thread {}] FIRST seed {} discarded due to error:", threadIndex, seed, t);
-                }
-                LOGGER.debug("[thread {}] seed {} discarded due to error: {}", threadIndex, seed, t.toString());
+                discardOnError(seed, t);
             }
 
             long next = inner + step;
@@ -422,6 +404,23 @@ public final class SearchWorker implements Runnable {
             }
             inner = next;
         }
+    }
+
+    private boolean recordOutcome(long seed, SeedValidator.Outcome outcome) {
+        progress.onSeedChecked();
+        logOutcome(seed, outcome);
+        if (!outcome.accepted) return false;
+        reportFound(outcome.result, false);
+        return enoughCandidates();
+    }
+
+    private void discardOnError(long seed, Throwable error) {
+        globalSeedCursor.incrementAndGet();
+        progress.onSeedDiscarded();
+        if (FIRST_ERROR_LOGGED.compareAndSet(false, true)) {
+            LOGGER.error("[thread {}] FIRST seed {} discarded due to error:", threadIndex, seed, error);
+        }
+        LOGGER.debug("[thread {}] seed {} discarded due to error: {}", threadIndex, seed, error.toString());
     }
 
     // One context reused for spawn lookup and every term evaluation
@@ -443,7 +442,7 @@ public final class SearchWorker implements Runnable {
         for (ParsedQuery.Term term : query.terms()) {
             if (term.category != KeywordDictionary.Category.STRUCTURE || DimensionSpace.external(term)) continue;
             Modifier mod = term.modifier;
-            if (mod == Modifier.NEVER || mod == Modifier.FAR || mod == Modifier.BETWEEN || mod.counted()) continue;
+            if (mod == Modifier.NEVER || mod == Modifier.FAR || mod == Modifier.BETWEEN && term.betweenMin > 0 || mod.counted()) continue;
             // Rings are full-seed dependent — cannot be gated at block level.
             if (structureChecker.hasConcentricRings(ctx, term.canonical)) continue;
 
@@ -465,22 +464,28 @@ public final class SearchWorker implements Runnable {
         return true;
     }
 
-    // Per-base gate for DEFAULT/NEAR/IN terms (no rings); a miss means validate() can't hit either
+    // cache viable placement bounds for zero-minimum ranges before checking individual seeds
     private void buildPlacementGateCache(WorldContext pfCtx) {
-        if (query.hasAlternatives()) { placementGateCache = null; placementGateLimit = null; return; }
+        if (query.hasAlternatives()) {
+            placementGateCache = null;
+            placementGateLimit = null;
+            return;
+        }
         placementGateCache = new HashMap<>();
         placementGateLimit = new HashMap<>();
         int driftChunks = (SeedValidator.SPAWN_DRIFT_BLOCKS + 15) / 16;
         for (ParsedQuery.Term term : query.terms()) {
             if (term.category != KeywordDictionary.Category.STRUCTURE || DimensionSpace.external(term)) continue;
             Modifier mod = term.modifier;
-            if (mod != Modifier.DEFAULT && mod != Modifier.NEAR && mod != Modifier.IN) continue;
+            if (mod != Modifier.BETWEEN || term.betweenMin != 0) continue;
             if (structureChecker.hasConcentricRings(pfCtx, term.canonical)) continue;
+            int limit = validator.structureGateLimitBlocks(term);
+            if (placementGateLimit.getOrDefault(term.canonical, Integer.MAX_VALUE) <= limit) continue;
             int scanR = validator.structureScanRadiusChunks(term);
             List<int[]> pts = structureChecker.positionsPlacementOnly(
                     pfCtx, 0, 0, scanR + driftChunks, term.canonical);
             placementGateCache.put(term.canonical, pts);
-            placementGateLimit.put(term.canonical, validator.structureGateLimitBlocks(term));
+            placementGateLimit.put(term.canonical, limit);
         }
     }
 
@@ -489,7 +494,7 @@ public final class SearchWorker implements Runnable {
         if (placementGateCache == null || placementGateCache.isEmpty()) return true;
         for (Map.Entry<String, List<int[]>> e : placementGateCache.entrySet()) {
             int limit = placementGateLimit.get(e.getKey());
-            long lim2 = (long) limit * limit;
+            long lim2 = (long) limit * limit + limit;
             boolean ok = false;
             for (int[] p : e.getValue()) {
                 long dx = p[0] - spawn[0];

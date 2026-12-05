@@ -172,7 +172,7 @@ final class ReusableClimateSampler {
         }
     }
 
-    private static final class MutShiftA implements DensityFunction, Slot {
+    private static final class MutShiftA implements MutableDensityLeaf, Slot {
         private final ResourceKey<NormalNoise.NoiseParameters> key;
         private NormalNoise noise;
 
@@ -190,7 +190,6 @@ final class ReusableClimateSampler {
         @Override public void fillArray(double[] array, DensityFunction.ContextProvider provider) {
             provider.fillAllDirectly(array, this);
         }
-        @Override public DensityFunction mapChildren(DensityFunction.Visitor visitor) { return this; }
         @Override public double minValue() { return -maxValue(); }
         @Override public double maxValue() { return noise.maxValue() * 4.0; }
         @Override public KeyDispatchDataCodec<? extends DensityFunction> codec() {
@@ -198,7 +197,7 @@ final class ReusableClimateSampler {
         }
     }
 
-    private static final class MutShiftB implements DensityFunction, Slot {
+    private static final class MutShiftB implements MutableDensityLeaf, Slot {
         private final ResourceKey<NormalNoise.NoiseParameters> key;
         private NormalNoise noise;
 
@@ -216,7 +215,6 @@ final class ReusableClimateSampler {
         @Override public void fillArray(double[] array, DensityFunction.ContextProvider provider) {
             provider.fillAllDirectly(array, this);
         }
-        @Override public DensityFunction mapChildren(DensityFunction.Visitor visitor) { return this; }
         @Override public double minValue() { return -maxValue(); }
         @Override public double maxValue() { return noise.maxValue() * 4.0; }
         @Override public KeyDispatchDataCodec<? extends DensityFunction> codec() {
@@ -224,7 +222,7 @@ final class ReusableClimateSampler {
         }
     }
 
-    private static final class MutShiftedNoise implements DensityFunction, Slot {
+    private static final class MutShiftedNoise implements MutableDensityLeaf, Slot {
         private final DensityFunction shiftX;
         private final DensityFunction shiftY;
         private final DensityFunction shiftZ;
@@ -257,7 +255,6 @@ final class ReusableClimateSampler {
         @Override public void fillArray(double[] array, DensityFunction.ContextProvider provider) {
             provider.fillAllDirectly(array, this);
         }
-        @Override public DensityFunction mapChildren(DensityFunction.Visitor visitor) { return this; }
         @Override public double minValue() { return -maxValue(); }
         @Override public double maxValue() { return noise.maxValue(); }
         @Override public KeyDispatchDataCodec<? extends DensityFunction> codec() {

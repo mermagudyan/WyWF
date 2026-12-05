@@ -110,7 +110,8 @@ public final class MinecraftWorldContextFactory implements WorldContextFactory {
                 : net.minecraft.world.level.biome.TheEndBiomeSource.create(registries.lookupOrThrow(Registries.BIOME));
         var state = RandomState.create(holder.value(), noiseParameters, seed);
         var sampler = state.sampler();
-        var terrain = new ReusableTerrainSampler(holder.value(), noiseParameters); terrain.reseed(seed);
+        var terrain = new ReusableTerrainSampler(holder.value(), noiseParameters);
+        terrain.reseed(seed);
         return new WorldContext(seed, source, () -> sampler, placementsByStructure, spawnPredictor, registries,
                 key, structureSets, holder.value(), () -> terrain);
     }

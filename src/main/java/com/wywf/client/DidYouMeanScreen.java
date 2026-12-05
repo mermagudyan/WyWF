@@ -1,6 +1,7 @@
 package com.wywf.client;
 
-import com.wywf.WYWFClient;
+import dev.diylib.client.ui.DiyOutline;
+import dev.diylib.client.ui.DiyVanillaButton;
 import com.wywf.core.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -22,12 +23,13 @@ public final class DidYouMeanScreen extends Screen {
     private final Consumer<String> accept;
     private final boolean canUseOriginal;
     private final BlockMenuSkin skin = BlockMenuSkin.random();
+    private final int[] accent = MenuAccent.modalColors(skin);
     private int panelWidth, panelX, panelY, panelHeight;
 
     public DidYouMeanScreen(CreateWorldScreen parent, String original, Map<String, String> corrections,
                             ParsedQuery parsed, SearchConfig config) {
         this(parent, original, corrections, parsed.error() == null && !parsed.isEmpty(), queryText -> {
-            ParsedQuery query = WYWFClient.parser().parse(queryText);
+            ParsedQuery query = new QueryParser(new KeywordDictionary(config.queryLanguage())).parse(queryText);
             if (query.error() != null || query.isEmpty()) {
                 Minecraft.getInstance().setScreenAndShow(new QuerySyntaxScreen(parent, query, config));
                 return;
@@ -58,12 +60,13 @@ public final class DidYouMeanScreen extends Screen {
         int buttonWidth = (panelWidth - 24 - 8) / 3;
         int x = (width - buttonWidth * 3 - 8) / 2;
         int y = panelY + panelHeight - 30;
-        addRenderableWidget(Button.builder(MapTexts.label("spelling_use"), b -> accept.accept(corrected))
-                .bounds(x, y, buttonWidth, 20).build());
-        Button unchanged = addRenderableWidget(Button.builder(MapTexts.label("spelling_as_written"), b -> accept.accept(original))
+        var outline = DiyOutline.gradient(accent[0], accent[1]);
+        addRenderableWidget(DiyVanillaButton.create(x, y, buttonWidth, 20, MapTexts.label("spelling_use"),
+                b -> accept.accept(corrected)).outlines(outline, outline));
+        Button unchanged = addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("spelling_as_written"), b -> accept.accept(original))
                 .bounds(x + buttonWidth + 4, y, buttonWidth, 20).build());
         unchanged.active = canUseOriginal;
-        addRenderableWidget(Button.builder(ResultTexts.label("back"), b -> onClose())
+        addRenderableWidget(DiyVanillaButton.builder(ResultTexts.label("back"), b -> onClose())
                 .bounds(x + 2 * (buttonWidth + 4), y, buttonWidth, 20).build());
     }
 
@@ -74,22 +77,24 @@ public final class DidYouMeanScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
-        BlockMenuSkin.panel(g, skin, panelX, panelY, panelWidth, panelHeight, 0xFF83BC9D, 0xFFD9BA86);
-        g.centeredText(font, title, width / 2, panelY + 10, 0xFFFFFFFF);
+        BlockMenuSkin.panel(g, skin, panelX, panelY, panelWidth, panelHeight, accent[0], accent[1]);
+        g.centeredText(font, MenuAccent.versionText(title.getString(), accent[0], accent[1]), width / 2, panelY + 10, 0xFFFFFFFF);
         int area = (panelHeight - 60) / 2;
         int firstY = panelY + 29;
         int secondY = firstY + area;
         g.centeredText(font, MapTexts.label("spelling_typed"), width / 2, firstY, 0xFFE3DDD3);
-        drawQuery(g, original, firstY + font.lineHeight + 2, area - font.lineHeight - 3, 0xFFFFC7C0);
-        g.centeredText(font, MapTexts.label("spelling_corrected"), width / 2, secondY, 0xFFE3DDD3);
-        drawQuery(g, corrected, secondY + font.lineHeight + 2, area - font.lineHeight - 3, 0xFFD4F2C9);
+        drawQuery(g, Component.literal(original), firstY + font.lineHeight + 2, area - font.lineHeight - 3, 0xFFFFC7C0);
+        g.centeredText(font, MenuAccent.versionText(MapTexts.text("spelling_corrected"), accent[0], accent[1]),
+                width / 2, secondY, 0xFFFFFFFF);
+        drawQuery(g, MenuAccent.versionText(corrected, accent[0], accent[1]), secondY + font.lineHeight + 2,
+                area - font.lineHeight - 3, 0xFFFFFFFF);
         super.extractRenderState(g, mouseX, mouseY, partialTick);
     }
 
-    private void drawQuery(GuiGraphicsExtractor g, String query, int y, int area, int color) {
+    private void drawQuery(GuiGraphicsExtractor g, Component query, int y, int area, int color) {
         int measure = panelWidth - 24;
         int offset = 0;
-        var lines = font.split(Component.literal(query), measure - font.width("…"));
+        var lines = font.split(query, measure - font.width("…"));
         for (var line : lines) {
             if (offset + font.lineHeight > area) break;
             g.centeredText(font, line, width / 2, y + offset, color);
@@ -103,10 +108,10 @@ public final class DidYouMeanScreen extends Screen {
                 corrections.getOrDefault(word.group().toLowerCase(Locale.ROOT), word.group())));
     }
 
-    public static Map<String, String> findCorrections(List<String> ignoredWords) {
+    public static Map<String, String> findCorrections(List<String> ignoredWords, KeywordDictionary dictionary) {
         Map<String, String> corrections = new LinkedHashMap<>();
         for (String word : ignoredWords) {
-            String fix = WYWFClient.dictionary().findSuggestion(word);
+            String fix = dictionary.findSuggestion(word);
             if (fix != null) corrections.put(word, fix);
         }
         return corrections;

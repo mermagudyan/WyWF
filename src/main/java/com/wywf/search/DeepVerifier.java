@@ -78,7 +78,8 @@ public final class DeepVerifier {
     public static List<SearchResult> survivors(WorldContextFactory factory, StructureChecker checker, ParsedQuery query,
                                                SearchConfig config, List<SearchResult> input, int radius,
                                                java.util.function.BooleanSupplier cancelled) {
-        VanillaBiomeChecker dense = new VanillaBiomeChecker(); dense.stepChunks(1);
+        VanillaBiomeChecker dense = new VanillaBiomeChecker();
+        dense.stepChunks(1);
         List<SearchResult> result = new java.util.ArrayList<>();
         try(var scope=com.wywf.core.SearchCancellation.bind(cancelled)){
             for(var candidate:input){
@@ -120,16 +121,21 @@ public final class DeepVerifier {
     private static Verdict verifyContext(WorldContext ctx, StructureChecker sc, VanillaBiomeChecker dense,
                                          ParsedQuery query, SearchConfig config, SearchResult r, int biomeRadiusChunks) {
         if (query.hasLogic()) {
+            // a placement near the target only establishes a possible match
+            boolean uncertainPlacement = query.estimated() && QueryLogic.usesNegationOrXor(query.logic());
             var truth = QueryLogic.evaluate(query.logic(), term -> {
                 if (com.wywf.core.DimensionSpace.external(term)||query.estimated()&&com.wywf.core.TargetDistance.deferred(term)) return QueryLogic.Truth.UNKNOWN;
                 try {
                     var leaf = new ParsedQuery(term.toString(), List.of(term));if(query.estimated())leaf=leaf.estimate();
-                                        boolean pass = verifyContext(ctx, sc, dense, leaf, config, r, biomeRadiusChunks).pass();
+                    boolean pass = verifyContext(ctx, sc, dense, leaf, config, r, biomeRadiusChunks).pass();
+                    if (pass && uncertainPlacement && term.category == KeywordDictionary.Category.STRUCTURE) {
+                        return QueryLogic.Truth.UNKNOWN;
+                    }
                     return pass && (term.biomeRegionCount() || term.loot != null || !term.tags.empty()) ? QueryLogic.Truth.UNKNOWN : QueryLogic.Truth.of(pass);
                 }catch(java.util.concurrent.CancellationException cancelled){throw cancelled;}
                 catch (RuntimeException unavailable) { return QueryLogic.Truth.UNKNOWN; }
             });
-            return truth == QueryLogic.Truth.YES || truth == QueryLogic.Truth.UNKNOWN && query.terms().stream().anyMatch(t -> t.biomeRegionCount() || t.loot != null || !t.tags.empty() || com.wywf.core.DimensionSpace.external(t)||query.estimated()&&com.wywf.core.TargetDistance.deferred(t)) ? ok(0) : fail("logical conditions rejected or unavailable");
+            return truth == QueryLogic.Truth.YES || truth == QueryLogic.Truth.UNKNOWN && query.terms().stream().anyMatch(t -> (uncertainPlacement && t.category == KeywordDictionary.Category.STRUCTURE) || t.biomeRegionCount() || t.loot != null || !t.tags.empty() || com.wywf.core.DimensionSpace.external(t)||query.estimated()&&com.wywf.core.TargetDistance.deferred(t)) ? ok(0) : fail("logical conditions rejected or unavailable");
         }
         int cx = r.centerX, cz = r.centerZ;
         double score = 0;
@@ -160,9 +166,11 @@ public final class DeepVerifier {
     private static Verdict estimateStructure(StructureChecker sc,WorldContext ctx,ParsedQuery.Term term,int cx,int cz,int radius){
         if(com.wywf.core.TargetDistance.deferred(term))return ok(0);
         int limit=com.wywf.core.TargetDistance.radius(term,radius*16)+com.wywf.core.TargetDistance.PLACEMENT_MARGIN;
-        var positions=sc.positions(ctx,cx,cz,(limit+15)/16,term.canonical);
-        int needed=term.modifier==Modifier.SOME||term.modifier.counted() ? term.someCount : 1;
-        return positions.size()>=needed ? ok(0) : fail("No placement within conservative footprint search");
+        int chunks = (limit + 15) / 16;
+        int needed = term.modifier == Modifier.SOME || term.modifier.counted() ? term.someCount : 1;
+        if (sc.positions(ctx, cx, cz, chunks, term.canonical).size() >= needed
+                || sc.positionsPlacementOnly(ctx, cx, cz, chunks, term.canonical).size() >= needed) return ok(0);
+        return fail("No placement within conservative footprint search");
     }
     private static Verdict checkStructure(StructureChecker sc, WorldContext ctx,
                                           ParsedQuery.Term term, int cx, int cz,
