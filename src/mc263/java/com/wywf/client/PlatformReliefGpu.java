@@ -438,7 +438,8 @@ final class PlatformReliefGpu implements ReliefGpu {
     }
 
     private static final class Batch {
-        private int[] data, offsets, uploadedWords;
+        private int[] data, offsets;
+        private ReliefGpuSections.Signature uploadedSignature;
         private Batch[] sections;
         private int sectionChunks;
 
@@ -458,11 +459,11 @@ final class PlatformReliefGpu implements ReliefGpu {
                 java.util.Arrays.setAll(sections, index -> new Batch());
             }
             count = part.count();
-            ReliefGpuSections.update(part, sections, batch -> batch.uploadedWords, (batch, replacement) -> {
+            ReliefGpuSections.update(part, sections, batch -> batch.uploadedSignature, (batch, replacement, signature) -> {
                 batch.close();
                 if (replacement != null) {
                     batch.initialize(replacement);
-                    batch.uploadedWords = replacement.data();
+                    batch.uploadedSignature = signature;
                 }
             });
         }
@@ -534,7 +535,7 @@ final class PlatformReliefGpu implements ReliefGpu {
                 for (var part : sections) part.close();
                 sections = null;
             }
-            uploadedWords = null;
+            uploadedSignature = null;
             if (instances != null) instances.close();
             instances = null;
             data = offsets = null;

@@ -405,9 +405,10 @@ final class BiomeMapCanvas implements AutoCloseable {
                     ? 0xFF9FE3AE : marker.verified() ? 0xFFFFD179 : 0xFFC5BDC2;
             if (visitedStructures.test(marker)) color = VISITED_STRUCTURE_COLOR;
             var icon = SearchConstructorScreen.icon(marker.id());
-            if (icon != null) {
+            if (icon != null || StructureIcons.has(marker.id())) {
                 g.fill(sx - 9, sy - 9, sx + 9, sy + 9, color);
-                MenuItemIcon.draw(g, icon, sx - 8, sy - 8);
+                if (!StructureIcons.draw(g, marker.id(), sx - 8, sy - 8) && icon != null)
+                    MenuItemIcon.draw(g, icon, sx - 8, sy - 8);
                 if (marker.queryMatched()) {
                     g.fill(sx + 5, sy - 10, sx + 10, sy - 5, 0xFF182027);
                     g.fill(sx + 6, sy - 9, sx + 9, sy - 6, color);

@@ -20,6 +20,7 @@ public final class CubiomesBridge {
     private static final int MC_26_1 = 33;
     private static final int MC_26_2 = 34;
     private static final int MC_26_3 = 35;
+    private static final int MC_26_4 = 36;
     private static volatile int resolvedSlot = -1;
 
     public static int mcSlot() {
@@ -55,9 +56,11 @@ public final class CubiomesBridge {
             slot = MC_26_1;
         } else if (minor == 2) {
             slot = MC_26_2;
-        } else {
+        } else if (minor == 3) {
             slot = MC_26_3;
-            if (minor > 3) LOGGER.warn("[CubiomesBridge] game {} newer than known slots, using {}", version, slot);
+        } else {
+            slot = MC_26_4;
+            if (minor > 4) LOGGER.warn("[CubiomesBridge] game {} newer than known slots, using {}", version, slot);
         }
         return slot;
     }
@@ -98,36 +101,43 @@ public final class CubiomesBridge {
     private static Path loadNativeLibrary() throws IOException {
         String os = System.getProperty("os.name").toLowerCase();
         String libName = os.contains("win") ? "wywf_native.dll" : "libwywf_native.so";
-        // Extract into the GAME directory (canonical FabricLoader.getGameDir()),
-        // never the shared TEMP dir: TEMP files get locked by antivirus / dead
-        // processes and break every subsequent launch.
+        byte[] bytes = readNativeResource(libName);
+        String hash = hashNativeLibrary(bytes);
+        int extension = libName.lastIndexOf('.');
+        String fileName = libName.substring(0, extension) + "-" + hash + libName.substring(extension);
         Path cacheDir = gameDir().resolve("wywf_cache");
         Files.createDirectories(cacheDir);
-        Path target = cacheDir.resolve(libName);
+        Path target = cacheDir.resolve(fileName);
+        if (sameBytes(target, bytes)) return target;
 
-        byte[] expected = readNativeResource(libName);
-
-        // Reuse an existing extraction when it matches by size (avoids rewriting
-        // a file another game instance may still have mapped).
-        if (Files.exists(target) && Files.size(target) == expected.length) {
-            return target;
-        }
-
-        // Write to a unique temp file first, then atomically move onto target.
-        Path tmp = cacheDir.resolve(libName + "." + ProcessHandle.current().pid() + ".tmp");
-        Files.write(tmp, expected);
+        Path temp = Files.createTempFile(cacheDir, "cubiomes-", ".tmp");
         try {
+            Files.write(temp, bytes);
             try {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException amnse) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException raced) {
+                if (!sameBytes(target, bytes)) throw raced;
             }
-        } catch (IOException locked) {
-            // Target held by another process: load our own private copy instead.
-            LOGGER.warn("[CubiomesBridge] target locked ({}), loading private copy {}", locked.toString(), tmp.getFileName());
-            return tmp;
+            return target;
+        } finally {
+            Files.deleteIfExists(temp);
         }
-        return target;
+    }
+
+    private static boolean sameBytes(Path path, byte[] bytes) throws IOException {
+        return Files.isRegularFile(path) && Files.size(path) == bytes.length
+                && java.util.Arrays.equals(Files.readAllBytes(path), bytes);
+    }
+
+    private static String hashNativeLibrary(byte[] bytes) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
     }
 
     // Game dir via Fabric, else process CWD

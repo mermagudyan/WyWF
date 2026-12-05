@@ -1,74 +1,86 @@
 # What you Want to Find (WyWF)
 
-A client-side Fabric mod for Minecraft that turns the **Seed** field in the
-world-creation screen into a natural-language search bar. Describe the world you
-want, press Create, and the mod searches offline for a matching seed.
+A client-side Fabric mod for Minecraft Java Edition that turns the **Seed**
+field into a search bar. Describe the world you want, compare the seeds WyWF
+finds, and choose which one to play. In 2.0.0 you can also build a search on
+a map, preview candidates in 2D or 3D, and check them with a local server.
 
-> Type what you want your world to be like — get a seed that matches.
-
-## Version compatibility
+> What you want, where you want — find, explore, and play
 
 ## How it works
 
-Type a description into the Seed field, for example:
+Open **Singleplayer → Create New World → World**. Type a query into **Seed**
+and start world creation, or click the compass next to the field to open the
+constructor. In the constructor, pick biomes and structures, set their
+distances, or start from a preset. Click **Find** to run the search.
 
+```text
+village near warm ocean
+between 0..64 village AND near cherry grove
+(near village OR near ruined portal) AND NOT between 0..64 ancient city
+at least 2 within 500 village
+spawn on sand
 ```
-village near warm ocean       mansion dark forest
-desert temple in desert       near deep dark
-spawn on sand                 some 4 village
-never plains village          only desert pyramid
-between 500 to 800 village   spawn on any solid
-```
 
-When you press **Create New World**, the mod parses the text and, if it contains
-recognized keywords, opens a search screen. It scans seeds around your
-chosen center (spawn or origin), locates structures from placement math
-and samples biomes with a fast native library when available (with a pure-Java
-fallback). When a seed matches, the world is created with it.
+Keywords work in **English and Russian**. You can combine conditions with
+`AND`, `OR`, `NOT`, and parentheses. Entering a numeric seed still creates a
+world as usual.
 
-Keywords are recognized in **Russian and English**, with many synonyms.
+WyWF shows each match on a candidate card. Open **Details**, copy the seed,
+or choose **Search more**. **Verify on server** uses Minecraft's local world
+generator to check the candidate, including supported structure variants and
+chest contents. When you've picked a result, click **Create** to play that
+seed. Search history can restore results for the same query and compatible
+world settings.
+
+## Maps
+
+- **2D.** Open **Map / 3D** on a candidate and switch between **General**,
+  **Biomes**, **Top view**, and **Terrain**. Use **Layers** to select structures
+  and right-click to copy coordinates or open **3D view here**.
+- **3D.** Rotate, pan, and zoom the terrain. Switch dimensions, change the
+  map size, or use **Caves** to look underground. **Go to structure** centers
+  the view on the selected location.
+- **In a world.** Press **M** or use the compass in the pause menu. The map
+  can save explored chunks and discovered structures locally.
 
 ## Modifiers
 
-| Modifier (EN / RU)                          | Meaning                          |
-|---------------------------------------------|----------------------------------|
-| *(none)*                                    | present within the default radius|
-| `near` / рядом, возле…                     | within ~200 blocks               |
-| `in` / в, на…                              | within ~64 blocks                |
-| `far` / далеко, вдали…                     | far away (~500–1000 blocks)      |
-| `some N` / несколько, много…               | N or more structures nearby      |
-| `only` / только, лишь, одна…               | exactly one structure nearby     |
-| `between 500 to 800` / между, от…          | structure within a distance range|
-| `under` / под, снизу                       | the surface biome at that spot   |
-| `no`, `not`, `without`, `never` / нет, не, без | must NOT be present          |
+Distances are measured in blocks from your search center.
+
+| Modifier                                                            | Meaning |
+|---------------------------------------------------------------------|---|
+| `between 500..800` (used by default in the constructor) / между, от | Use a custom distance range |
+| No modifier                                                         | Use the search radius in Settings |
+| `near` / рядом, около                                               | Within 200 blocks |
+| `in` / в, на                                                        | Within 64 blocks |
+| `at` / у                                                            | Within 128 blocks |
+| `far` / далеко, вдали                                               | Between 500 and 1,000 blocks |
+| `under` / под, снизу                                                | Check the biome at the search center |
+| `some N` / несколько                                                | Find at least N matching structures |
+| `only` / только, лишь                                               | Find exactly one matching structure within 500 blocks |
+| `exactly N`, `at least N`, `at most N`                              | Count matching structures, with an optional radius such as `within 500` |
+| `no`, `not`, `without`, `never` / нет, без                          | Exclude a match within the search radius |
 
 ## What works
 
-- **Biomes**: surface biomes (ocean, desert, forest, …) and cave biomes
-  (`deep dark`, `lush caves`, `dripstone caves`, `sulfur caves` — with `near` or `under`).
-- **Structures**: village (and `village_plains`/`desert`/… variants), desert
-  pyramid, jungle temple, swamp hut, igloo, mansion, monument, shipwreck,
-  outpost, mineshaft, ocean ruins, buried treasure, trail ruins, ancient city,
-  trial chambers, ruined portal, stronghold, **nether fortress/bastion/fossil**, and
-  more. Nether checks use a separate nether generator.
-- **Compound terms**: `plains village` → `village_plains`, `desert temple` →
-  `desert_pyramid`, `snowy village` → `village_snowy`, etc.
-- **Spawn block**: find seeds by the block you stand on —
-  `spawn on sand`, `on the stone block`, `на блоке песок`, or any solid block.
-- **Search center**: check at spawn (default) or origin `(0, 0)`.
+- **Biomes.** Search for surface biomes such as `warm ocean` and
+  `cherry grove`, or underground biomes such as `deep dark`, `lush caves`,
+  and `dripstone caves`. The available list depends on your Minecraft version.
+- **Structures.** Find villages, ruined portals, trial chambers, ancient
+  cities, Nether fortresses, and more. Use a specific variant such as
+  `plains village`, or add a chest loot requirement in the constructor.
+- **Spawn blocks.** Use a condition like `spawn on sand` to search for the
+  block at your starting position. In **Settings**, choose world spawn or
+  the origin `(0, 0)` as your search center.
 
-For slow queries the search stops early (after collecting a few candidates) so
-you get a result faster. Every candidate is re-checked exhaustively before
-it is shown.
+## Features
 
-Normal play logs almost nothing; run with `-Dwywf.debug=true` for the full
-per-search log when reporting a bug.
-
-## Limitations
-
-- **Objects** (`tree`, `water`, `lava`) are recognized but not searched yet.
-- The 26.x jars require **Minecraft 26.x** and **Java 25**; the 1.21.x jar
-   (version 1.4.1) requires **Minecraft 1.21.x** and **Java 21**.
+Seed search and local server verification use vanilla singleplayer
+generation. When you search around spawn, WyWF estimates its position first.
+Server verification checks it against the generated world. Objects such as
+trees, water, and lava are recognized as words but aren't searchable on their
+own. WyWF uses Java sampling when the native library is unavailable.
 
 ## License
 
@@ -76,6 +88,6 @@ Apache License 2.0.
 
 ## Credits
 
-Fast native biome/structure math is based on
-[cubiomes by Cubitect](https://github.com/Cubitect/cubiomes),
-via the active fork by [xpple](https://github.com/xpple/cubiomes).
+Native biome and structure sampling uses
+[Cubiomes by Cubitect](https://github.com/Cubitect/cubiomes), via
+[xpple's fork](https://github.com/xpple/cubiomes). 

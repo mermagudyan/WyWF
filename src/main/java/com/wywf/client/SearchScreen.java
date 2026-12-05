@@ -12,6 +12,8 @@ import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import java.util.List;
 
 public final class SearchScreen extends Screen {
+    private static final int LAST_STATS_ROW = 147;
+
     private final CreateWorldScreen parentScreen;
     private final String queryText;
     private final ParsedQuery parsedQuery;
@@ -143,9 +145,6 @@ public final class SearchScreen extends Screen {
 
     @Override
     protected void init() {
-        descriptionLines=font.split(understoodDescription(),width-24);
-        descriptionRows=Math.min(descriptionLines.size(),Math.max(1,Math.min(4,(height-160)/font.lineHeight)));
-        descriptionOffset=Math.max(0,Math.min(descriptionOffset,descriptionLines.size()-descriptionRows));
         showReady=addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("show_ready"),b->{
             if(exhausted){
                 cancelSearch();
@@ -178,6 +177,14 @@ public final class SearchScreen extends Screen {
                     new SearchAdviceScreen(parentScreen,queryText,parsedQuery,config,diagnostics().snapshot()).forPlace(placeSearch));
         }
         ).bounds(width / 2 + 3, height - 30, 150, 20).build());
+
+        descriptionLines = font.split(understoodDescription(), width - 24);
+        int rowLimit = Math.min(4, (height - 160) / font.lineHeight);
+        if (!parsedQuery.ignoredWords().isEmpty()) {
+            rowLimit = Math.min(rowLimit, (searchContentBottom() - LAST_STATS_ROW) / font.lineHeight);
+        }
+        descriptionRows = Math.min(descriptionLines.size(), Math.max(1, rowLimit));
+        descriptionOffset = Math.max(0, Math.min(descriptionOffset, descriptionLines.size() - descriptionRows));
 
         if (session.start()) {
             if (reuseHistory) {
@@ -416,6 +423,7 @@ public final class SearchScreen extends Screen {
                     width-font.width(descriptionLines.get(descriptionOffset+i)))/2,31+i*font.lineHeight,0xFFD9DFE2);
         int extra=Math.max(0,descriptionRows-1)*font.lineHeight;
         if(descriptionLines.size()>descriptionRows)g.text(font,net.minecraft.network.chat.Component.literal("↕"),width-10,31,0xFFB9CBBF);
+        drawIgnoredWords(g);
         if(exhausted){
             drawFailure(g,63+extra);
             return;
@@ -459,7 +467,7 @@ public final class SearchScreen extends Screen {
                 number(statistics.discarded(run.completedDiscardedSeeds(),batchRecorded?0:lastSnapshot.discardedSeeds()))));
         row(g, right,133+extra, ResultTexts.text("limit", config.infiniteSeeds()
                 ? ResultTexts.text("unlimited") : number(config.maxSeedsToCheck())));
-        row(g, left, 147 + extra, config.serverVerification()
+        row(g, left, LAST_STATS_ROW + extra, config.serverVerification()
                 ? MapTexts.text("server_checked", number(statistics.serverChecked()))
                 : MapTexts.text("server_disabled"));
         var obstacle=diagnostics().obstacle();
@@ -469,7 +477,7 @@ public final class SearchScreen extends Screen {
             if(term.isPresent()){
                 String message=MapTexts.text("obstacle",ResultTexts.name(term.get().canonical),count.failed(),count.total());
                 int y=165+extra;for(var line:font.split(net.minecraft.network.chat.Component.literal(message),width-32)){
-                    if(y+font.lineHeight>height-62)break;
+                    if(y+font.lineHeight>searchContentBottom())break;
                     g.text(font,line,(width-font.width(line))/2,y,0xFFE6CD91);
                     y+=font.lineHeight;
                 }
@@ -479,10 +487,22 @@ public final class SearchScreen extends Screen {
             SearchResult latest = lastCandidates.getLast();
             centered(g, ResultTexts.text("latest", latest.seed),168+extra, 0xFFE6DBA1);
         }
-        if (!parsedQuery.ignoredWords().isEmpty()) {
-            centered(g, ResultTexts.text("ignored", String.join(", ", parsedQuery.ignoredWords())),
-                    height - 51, 0xFFEAC17F);
-        }
+    }
+
+    private int ignoredWordsY() {
+        return showReady.getY() - font.lineHeight - 6;
+    }
+
+    private int searchContentBottom() {
+        return parsedQuery.ignoredWords().isEmpty() ? showReady.getY() - 7 : ignoredWordsY() - 5;
+    }
+
+    private void drawIgnoredWords(GuiGraphicsExtractor g) {
+        if (parsedQuery.ignoredWords().isEmpty()) return;
+        String text = ResultTexts.text("ignored", String.join(", ", parsedQuery.ignoredWords()));
+        int maxWidth = Math.max(1, width - 24);
+        if (font.width(text) > maxWidth) text = font.plainSubstrByWidth(text, maxWidth - font.width("…")) + "…";
+        centered(g, text, ignoredWordsY(), 0xFFEAC17F);
     }
 
     private void drawFailure(GuiGraphicsExtractor g,int top){
@@ -531,7 +551,7 @@ public final class SearchScreen extends Screen {
             lines.add(net.minecraft.util.FormattedCharSequence.EMPTY);
         }
         failureLines=List.copyOf(lines);
-        int rows=Math.max(1,(height-66-top)/font.lineHeight);
+        int rows=Math.max(1,(searchContentBottom()-4-top)/font.lineHeight);
         failureOffset=Math.max(0,Math.min(failureOffset,Math.max(0,lines.size()-rows)));
         int y=top;
 
@@ -543,7 +563,7 @@ public final class SearchScreen extends Screen {
     }
 
     @Override public boolean mouseScrolled(double x,double y,double horizontal,double vertical){
-        if(exhausted&&y>=63&&y<height-66&&vertical!=0){
+        if(exhausted&&y>=63&&y<searchContentBottom()-4&&vertical!=0){
             failureOffset=Math.max(0,failureOffset+(vertical>0?-1:1));
             return true;
         }

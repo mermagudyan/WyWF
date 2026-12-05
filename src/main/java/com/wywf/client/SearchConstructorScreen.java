@@ -24,6 +24,8 @@ import java.util.*;
 import java.util.function.Consumer;
 
 public final class SearchConstructorScreen extends Screen {
+    private static final int ACTION_DIVIDER_OFFSET = 35;
+    private static final int PROMPT_HEIGHT = 20;
     private final CreateWorldScreen worldCreator;
     private final Screen backScreen;
     private ConstructorSettings settings;
@@ -188,6 +190,7 @@ public final class SearchConstructorScreen extends Screen {
                     font, index -> addTarget(structureTargets.get(index)), this::openList).popupLimits(top, height - 42);
             biomes = new ConstructorDropList(left, top + 50, sideW, text("biomes"), List.of(), -1,
                     font, index -> addTarget(biomeTargets.get(index)), this::openList).popupLimits(top, height - 42);
+            structures.structureIcons(index -> structureTargets.get(index).canonical());
             biomes.biomeIcons(index -> biomeTargets.get(index).canonical());
             refreshLists();
             search.setResponder(value -> {
@@ -209,10 +212,14 @@ public final class SearchConstructorScreen extends Screen {
         addRenderableWidget(undo);
         Button clear = DiyVanillaButton.builder(label("clear"), b -> {
             draft.clear();
+            manualQuery = null;
+            if (worldCreator != null) {
+                WorldCreator.applySearchCenter(worldCreator, "", null);
+                writeSeedInput("");
+            }
             rebuildWidgets();
         })
                 .bounds(left + sideW / 3, top + 78, sideW / 3 - 2, 20).build();
-        clear.active = !draft.isEmpty();
         addRenderableWidget(clear);
         }
         addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("structures_short"), b ->
@@ -296,7 +303,8 @@ public final class SearchConstructorScreen extends Screen {
             rebuildWidgets();
         }).bounds(canvasX+(Math.max(24,(canvasW-8)/3)+4)*2,height-91,Math.max(24,canvasW-(Math.max(24,(canvasW-8)/3)+4)*2),16).build());
         int restoreWidth = font.width("↺") + 16;
-        prompt = new EditBox(font, 12, height - 66, width - 28 - restoreWidth, 20, label("prompt"));
+        int promptTop = height - ACTION_DIVIDER_OFFSET - PROMPT_HEIGHT - 4;
+        prompt = new EditBox(font, 12, promptTop, width - 28 - restoreWidth, PROMPT_HEIGHT, label("prompt"));
         prompt.setMaxLength(20000);
         generatedQuery = draft.compile(config.queryLanguage());
         prompt.setValue(manualQuery == null ? generatedQuery : manualQuery);
@@ -312,7 +320,7 @@ public final class SearchConstructorScreen extends Screen {
         Button restore = DiyVanillaButton.builder(Component.literal("↺"), b -> {
             manualQuery = null;
             updateGeneratedPrompt();
-        }).bounds(width - 12 - restoreWidth, height - 66, restoreWidth, 20)
+        }).bounds(width - 12 - restoreWidth, promptTop, restoreWidth, PROMPT_HEIGHT)
                 .tooltip(Tooltip.create(MapTexts.label("marker_query_restore"))).build();
         Runnable updateActions = () -> {
             apply.active = find.active = !prompt.getValue().isBlank();
@@ -548,11 +556,15 @@ public final class SearchConstructorScreen extends Screen {
         }
     }
 
+    private void writeSeedInput(String value) {
+        seedWriter.accept(value);
+        worldCreator.getUiState().setSeed(value);
+    }
+
     private void finishSubmit(String query, ParsedQuery compiled, boolean find) {
         SearchConfig.SearchCenter center = compiled.place() == null ? draft.requiredSearchCenter() : null;
         WorldCreator.applySearchCenter(worldCreator, query, center);
-        seedWriter.accept(query);
-        worldCreator.getUiState().setSeed(query);
+        writeSeedInput(query);
         if (!find) {
             releaseMap();
             Minecraft.getInstance().setScreenAndShow(worldCreator);
@@ -734,7 +746,7 @@ public final class SearchConstructorScreen extends Screen {
         if(unsavedPrompt!=null){mouseX=-10000;mouseY=-10000;}
         advanceMapZoom();
         g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, Screen.FOOTER_SEPARATOR,
-                0, height - 35, 0, 0, width, 2, 32, 2);
+                0, height - ACTION_DIVIDER_OFFSET, 0, 0, width, 2, 32, 2);
 
         String seedCaption = MapTexts.text(adaptation.searching() ? "fitting_seed" : illustrative
                 ? temperature ? "illustrated_heat" : "illustrated_seed" : "real_example", exampleSeed);
@@ -759,7 +771,7 @@ public final class SearchConstructorScreen extends Screen {
                 + (caves && dimension == DimensionSpace.OVERWORLD ? " · Y=-50" : "");
         g.text(font, font.plainSubstrByWidth(info, canvasW), canvasX, height - 106, 0xFFFFFFFF);
         g.text(font, MapTexts.label(manualQuery == null ? "seed_query_map" : "seed_query_manual"),
-                12, height - 78, 0xFFFFFFFF);
+                12, prompt.getY() - font.lineHeight - 3, 0xFFFFFFFF);
         for (int i = 0; i < markers.size(); i++) {
             Button marker = markers.get(i);
             if (!marker.visible) continue;
@@ -780,7 +792,7 @@ public final class SearchConstructorScreen extends Screen {
             SearchDraft.Target target = markerPlacements.get(i).target();
             if (target.category() == KeywordDictionary.Category.BIOME) {
                 BiomeIcons.draw(g, target.canonical(), marker.getX() + 2, marker.getY() + 2, BiomeIcons.MAP_SIZE);
-            } else {
+            } else if (!StructureIcons.draw(g, target.canonical(), marker.getX() + 2, marker.getY() + 2)) {
                 Item icon = icon(target);
                 if (icon != null) {
                     MenuItemIcon.draw(g, icon, marker.getX() + 2, marker.getY() + 2);
@@ -949,6 +961,11 @@ public final class SearchConstructorScreen extends Screen {
         if (id.contains("village")) return Items.VILLAGER_SPAWN_EGG;
         return switch (id) {
             case "minecraft:stronghold" -> Items.ENDER_EYE;
+            case "minecraft:mansion" -> Items.TOTEM_OF_UNDYING;
+            case "minecraft:fortress" -> Items.BLAZE_ROD;
+            case "minecraft:bastion", "minecraft:bastion_remnant" -> Items.GILDED_BLACKSTONE;
+            case "minecraft:trial_chambers" -> Items.COPPER_INGOT;
+            case "minecraft:buried_treasure" -> Items.CHEST;
             case "wywf:slime_chunk" -> Items.SLIME_BALL;
             case "wywf:lava_pool" -> Items.LAVA_BUCKET;
             case "wywf:amethyst_geode" -> Items.AMETHYST_SHARD;
