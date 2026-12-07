@@ -14,6 +14,8 @@ public final class EndReturnGateways {
     public static final String ID = "wywf:end_return_gateway";
     private static final int INNER_LIMIT = 256;
     private static final int OUTER_LIMIT = 512;
+    private static final int DRAGON_RING_RADIUS = 96;
+    private static final int DRAGON_RING_Y = 75;
 
     public static final int MAX_SCANNED_PAGES = 1536;
 
@@ -27,13 +29,15 @@ public final class EndReturnGateways {
         double pageX = x + 32.0, pageZ = z + 32.0;
         double distance = Math.hypot(pageX - view.x(), pageZ - view.z());
         // prioritize the outer islands when the map is centered on the main island
-        if (Math.hypot(view.x(), view.z()) < OUTER_LIMIT)
-            distance += 2 * Math.max(0, 1024 - Math.hypot(pageX, pageZ));
+        double radius = Math.hypot(pageX, pageZ);
+        if (!nearDragonRing(radius, 46) && Math.hypot(view.x(), view.z()) < OUTER_LIMIT)
+            distance += 2 * Math.max(0, 1024 - radius);
         return distance;
     }
 
     public static boolean mayContain(int chunkX, int chunkZ) {
-        return !within((chunkX << 4) + 8, (chunkZ << 4) + 8, OUTER_LIMIT - 12);
+        double radius = Math.hypot((chunkX << 4) + 8, (chunkZ << 4) + 8);
+        return radius > OUTER_LIMIT - 12 || nearDragonRing(radius, 14);
     }
 
     public static boolean mayContainPage(int x, int z) {
@@ -54,12 +58,17 @@ public final class EndReturnGateways {
     }
 
     public static Optional<MapFeature> fromGateway(BlockPos position, CompoundTag data) {
-        // natural return gateways use an exact destination, dragon-linked ones do not
-        if (!data.getBooleanOr("ExactTeleport", false) || within(position.getX(), position.getZ(), OUTER_LIMIT))
-            return Optional.empty();
-        return data.read("exit_portal", BlockPos.CODEC)
-                .filter(exit -> within(exit.getX(), exit.getZ(), INNER_LIMIT))
-                .map(exit -> new MapFeature(ID, position.getX(), position.getY(), position.getZ()));
+        var exit = data.read("exit_portal", BlockPos.CODEC);
+        int x = position.getX(), y = position.getY(), z = position.getZ();
+        boolean outerReturn = !within(x, z, OUTER_LIMIT)
+                && exit.filter(target -> within(target.getX(), target.getZ(), INNER_LIMIT)).isPresent();
+        boolean dragonGateway = y == DRAGON_RING_Y && nearDragonRing(Math.hypot(x, z), 2)
+                && exit.filter(target -> within(target.getX(), target.getZ(), OUTER_LIMIT)).isEmpty();
+        return outerReturn || dragonGateway ? Optional.of(new MapFeature(ID, x, y, z)) : Optional.empty();
+    }
+
+    private static boolean nearDragonRing(double radius, int tolerance) {
+        return Math.abs(radius - DRAGON_RING_RADIUS) <= tolerance;
     }
 
     private static boolean within(int x, int z, int radius) {

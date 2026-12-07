@@ -66,7 +66,14 @@ final class ReliefScreen extends DiyLegacyScreen {
     private final MapImage outlineImage = new MapImage();
     private final PortalEye portalEye = new PortalEye();
     private ReliefGpu gpu;
-    private boolean gpuImage;
+    private final boolean gpuRequested;
+    private boolean gpuImage, gpuPausedForHeap, gpuUnavailable;
+    private boolean reliefChunksReleased;
+    private long gpuRecoverySince, gpuMaintenanceAt;
+    private int gpuMaintenanceStep;
+    private static final long GPU_PAUSE_HEADROOM = 384L << 20;
+    private static final long GPU_RESUME_HEADROOM = 640L << 20;
+    private static final long GPU_RESUME_DELAY = TimeUnit.SECONDS.toNanos(2);
     private ReliefMesh gpuAttempted;
     private final PageLoads pageLoads = new PageLoads();
     private record Partial(long revision, List<ReliefTile> tiles) {}
@@ -130,7 +137,8 @@ final class ReliefScreen extends DiyLegacyScreen {
         focusX = launchX = x;
         focusZ = launchZ = z;
         targets = new ReliefTargets(source, dimension);
-        gpu = ReliefGpu.create(dimension);
+        gpuRequested = ReliefGpu.requested();
+        if (gpuRequested) startGpu();
         caves = dimension == DimensionSpace.NETHER;
         caveY = switch (dimension) {
             case OVERWORLD -> -32;
@@ -236,6 +244,7 @@ final class ReliefScreen extends DiyLegacyScreen {
         offsets.sort(Comparator.comparingDouble(p -> Math.hypot(p.x() + .5 - focusPageX, p.z() + .5 - focusPageZ)));
         pageLoads.enqueue(offsets);
         ready = meshTiles = 0;
+        reliefChunksReleased = false;
         lastChunkAt = System.nanoTime();
         reportedChunkDelay = false;
         chunkWarning = false;
@@ -295,12 +304,16 @@ final class ReliefScreen extends DiyLegacyScreen {
         while ((partial = partialPages.poll()) != null)
             if (partial.revision() == regionRevision) addTiles(partial.tiles());
         long now = System.nanoTime();
-        relieveGpuHeapPressure();
+        updateGpuBackend(now);
         if (now >= requestAt) {
             pageLoads.tick(now, offset -> pageLoaded(caveTiles, chunkSide, offset.x(), offset.z()),
-                    this::requestPage, this::addTiles, this::reportPageFailure);
+                    this::requestPage, this::addTiles, this::reportPageFailure, source::restartRelief, source.allowsMissingReliefChunks());
         }
         updateFog();
+        if (!reliefChunksReleased && !pageLoads.loading() && ready == caveTiles.length) {
+            reliefChunksReleased = true;
+            source.releaseReliefChunks(dimension);
+        }
         if (pendingRadius && !pageLoads.loading()
                 && !meshDirty && frame == null && building == null && preparedMesh == null && hasImage) {
             pendingRadius = false;
@@ -332,21 +345,52 @@ final class ReliefScreen extends DiyLegacyScreen {
                 originZ + offset.z() * ReliefBlocks.SIZE, loadedCut, new BlockPos(focusX, caveY, focusZ));
     }
 
-    private void relieveGpuHeapPressure() {
-        if (gpu == null || !pageLoads.loading()) return;
-        Runtime heap = Runtime.getRuntime();
-        long remaining = heap.maxMemory() - (heap.totalMemory() - heap.freeMemory());
-        if (remaining >= 384L * 1024 * 1024) return;
-        WYWFClient.LOGGER.info("Relief switched to CPU to keep Java heap available for chunk generation");
+    private void startGpu() {
         try {
-            gpu.close();
+            gpu = ReliefGpu.create(dimension);
         } catch (RuntimeException | LinkageError error) {
-            WYWFClient.LOGGER.warn("Could not release GPU relief buffers", error);
+            WYWFClient.LOGGER.warn("GPU relief could not start, using CPU", error);
         }
-        gpu = null;
-        gpuAttempted = null;
-        if (gpuImage) hasImage = previousImage = gpuImage = false;
-        dirty = true;
+        gpuUnavailable = gpu == null;
+    }
+
+    private void updateGpuBackend(long now) {
+        if (!gpuRequested || gpuUnavailable) return;
+        Runtime heap = Runtime.getRuntime();
+        long remaining = heap.maxMemory() - heap.totalMemory() + heap.freeMemory();
+        if (gpu != null && pageLoads.loading() && remaining < GPU_PAUSE_HEADROOM) {
+            WYWFClient.LOGGER.debug("Relief GPU paused for chunk generation ({} MiB Java heap available)", remaining >> 20);
+            try {
+                gpu.close();
+            } catch (RuntimeException | LinkageError error) {
+                WYWFClient.LOGGER.warn("Could not release GPU relief buffers", error);
+            }
+            gpu = null;
+            gpuAttempted = null;
+            gpuPausedForHeap = true;
+            gpuRecoverySince = 0;
+            if (gpuImage) hasImage = previousImage = gpuImage = false;
+            dirty = true;
+        }
+        if (!gpuPausedForHeap || gpu != null) return;
+        if (pageLoads.loading() || ready != caveTiles.length && !source.allowsMissingReliefChunks()) {
+            gpuRecoverySince = 0;
+            gpuMaintenanceStep = 0;
+            gpuMaintenanceAt = 0;
+            return;
+        }
+        if (remaining < GPU_RESUME_HEADROOM) {
+            gpuRecoverySince = 0;
+            if (now >= gpuMaintenanceAt && gpuMaintenanceStep < 4) {
+                // no more chunk jobs will drive collection while the completed CPU frame is idle
+                if (gpuMaintenanceStep++ == 1) source.restartRelief();
+                else MapBackground.cpu(System::gc);
+                gpuMaintenanceAt = now + TimeUnit.SECONDS.toNanos(5);
+            }
+            return;
+        }
+        if (gpuRecoverySince == 0) gpuRecoverySince = now;
+        if (now - gpuRecoverySince >= GPU_RESUME_DELAY) startGpu();
     }
 
     private void reportPageFailure(PageOffset offset, Throwable error) {
@@ -361,13 +405,21 @@ final class ReliefScreen extends DiyLegacyScreen {
     static final class PageLoads {
         private static final int LIMIT = 3;
         static final long TIMEOUT = TimeUnit.SECONDS.toNanos(120);
-        private static final long MEMORY_RETRY_DELAY = TimeUnit.MILLISECONDS.toNanos(750);
+        private static final long MEMORY_RETRY_DELAY = TimeUnit.SECONDS.toNanos(2);
+        private static final long MEMORY_RESTART_INTERVAL = TimeUnit.SECONDS.toNanos(20);
+        private static final int MEMORY_RETRIES = 8;
         private record Pending(PageOffset offset, int attempts) {}
         private record Active(Pending page, long startedAt, CompletableFuture<List<ReliefTile>> future) {}
 
         private final ArrayDeque<Pending> pending = new ArrayDeque<>();
         private final ArrayList<Active> active = new ArrayList<>(LIMIT);
         private long resumeAt = Long.MIN_VALUE;
+        private long lastRestart;
+        private boolean failed;
+
+        boolean waitingForMemory(long now) {
+            return loading() && now < resumeAt;
+        }
 
         void enqueue(List<PageOffset> pages) {
             for (var offset : pages) pending.addLast(new Pending(offset, 0));
@@ -382,10 +434,17 @@ final class ReliefScreen extends DiyLegacyScreen {
             active.clear();
             pending.clear();
             resumeAt = Long.MIN_VALUE;
+            failed = false;
         }
 
         void tick(long now, Predicate<PageOffset> loaded, Function<PageOffset, CompletableFuture<List<ReliefTile>>> request,
-                  Consumer<List<ReliefTile>> accept, BiConsumer<PageOffset, Throwable> report) {
+                  Consumer<List<ReliefTile>> accept, BiConsumer<PageOffset, Throwable> report, Runnable restart) {
+            tick(now, loaded, request, accept, report, restart, false);
+        }
+
+        void tick(long now, Predicate<PageOffset> loaded, Function<PageOffset, CompletableFuture<List<ReliefTile>>> request,
+                  Consumer<List<ReliefTile>> accept, BiConsumer<PageOffset, Throwable> report, Runnable restart,
+                  boolean allowMissing) {
             for (var iterator = active.iterator(); iterator.hasNext();) {
                 var load = iterator.next();
                 var future = load.future();
@@ -407,15 +466,20 @@ final class ReliefScreen extends DiyLegacyScreen {
                 }
 
                 var page = load.page();
-                if (loaded.test(page.offset())) continue;
+                if (loaded.test(page.offset()) || allowMissing && failure == null) continue;
                 if (failure == null) failure = new IllegalStateException("Relief page returned incomplete chunk data");
                 boolean lowHeap = failure instanceof PreviewWorld.BudgetExceeded limit && limit.heapPressure();
-                if (lowHeap && page.attempts() < 3) {
-                    resumeAt = Math.max(resumeAt, now + MEMORY_RETRY_DELAY * (1L << page.attempts()));
+                if (lowHeap && page.attempts() < MEMORY_RETRIES) {
+                    if (page.attempts() >= 1 && (lastRestart == 0 || now - lastRestart >= MEMORY_RESTART_INTERVAL)) {
+                        restart.run();
+                        lastRestart = now;
+                    }
+                    resumeAt = Math.max(resumeAt, now + MEMORY_RETRY_DELAY * (1L << Math.min(2, page.attempts())));
                     pending.addLast(new Pending(page.offset(), page.attempts() + 1));
                 } else {
                     report.accept(page.offset(), failure);
                     if (page.attempts() == 0) pending.addLast(new Pending(page.offset(), 1));
+                    else failed = true;
                 }
             }
 
@@ -537,7 +601,7 @@ final class ReliefScreen extends DiyLegacyScreen {
                 gpuImage = false;
                 if (WyWFDebug.ENABLED && uploadStart - lastRenderLog >= 1_000_000_000L) {
                     lastRenderLog = uploadStart;
-                    WYWFClient.LOGGER.info("[Relief render] dimension={} chunks={}/{} faces={} meshMs={} reusedChunks={} rasterMs={} uploadMs={} frameGapMs={} idleMs={} queueMs={}",
+                    WYWFClient.LOGGER.debug("[Relief render] dimension={} chunks={}/{} faces={} meshMs={} reusedChunks={} rasterMs={} uploadMs={} frameGapMs={} idleMs={} queueMs={}",
                             dimension.id, ready, caveTiles.length, result.mesh().faces().length / 3,
                             result.meshNanos() / 1_000_000.0, result.reusedChunks(), result.renderNanos() / 1_000_000.0,
                             (System.nanoTime() - uploadStart) / 1_000_000.0,
@@ -633,6 +697,10 @@ final class ReliefScreen extends DiyLegacyScreen {
             long submitStart = WyWFDebug.ENABLED ? System.nanoTime() : 0;
             try {
                 if (gpu.render(geometry, w, h, background, center, bearing, elevation, magnification, offsetX, offsetY, underRoof, outline, x, z)) {
+                    if (gpuPausedForHeap) {
+                        gpuPausedForHeap = false;
+                        WYWFClient.LOGGER.debug("Relief GPU rendering restored after chunk generation");
+                    }
                     if (!gpuImage) {
                         image.close();
                         portalEye.close();
@@ -651,7 +719,7 @@ final class ReliefScreen extends DiyLegacyScreen {
                         long submitted = System.nanoTime();
                         if (submitted - lastRenderLog >= 1_000_000_000L) {
                             lastRenderLog = submitted;
-                            WYWFClient.LOGGER.info("[Relief GPU] dimension={} backend={} chunks={}/{} faces={} zoom={} pitch={} submitMs={} frameGapMs={}",
+                            WYWFClient.LOGGER.debug("[Relief GPU] dimension={} backend={} chunks={}/{} faces={} zoom={} pitch={} submitMs={} frameGapMs={}",
                                     dimension.id, "OpenGL",
                                     ready, caveTiles.length, geometry.faces().length / 3, magnification, Math.toDegrees(elevation),
                                     (submitted - submitStart) / 1_000_000.0,
@@ -662,7 +730,7 @@ final class ReliefScreen extends DiyLegacyScreen {
                     return;
                 }
 
-                if (gpuImage && gpu.uploading()) {
+                if (hasImage && gpu.uploading() && (gpuImage || gpuPausedForHeap)) {
                     // keep the last complete frame until the replacement buffers are ready
                     preparedMesh = update;
                     dirty = cameraChanged;
@@ -672,6 +740,7 @@ final class ReliefScreen extends DiyLegacyScreen {
                 WYWFClient.LOGGER.warn("GPU relief disabled for this preview", error);
                 gpu.close();
                 gpu = null;
+                gpuUnavailable = true;
                 if (gpuImage) hasImage = previousImage = gpuImage = false;
             }
         }
@@ -722,16 +791,18 @@ final class ReliefScreen extends DiyLegacyScreen {
             }
         }
         int missing = caveTiles.length - ready;
-        boolean failed = !loading && missing > 0;
+        boolean failed = !loading && missing > 0 && (!source.allowsMissingReliefChunks() || pageLoads.failed);
         boolean warning = false;
         long idleSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - lastChunkAt);
         Component label = null;
         if (failed) {
             label = MapTexts.label("relief_chunks_failed", missing);
+        } else if (pageLoads.waitingForMemory(System.nanoTime())) {
+            label = MapTexts.label("relief_retry_memory");
         } else if (loading && idleSeconds >= 12) {
             if (!reportedChunkDelay) {
                 reportedChunkDelay = true;
-                WYWFClient.LOGGER.warn("[Relief loading] no new chunks for {}s: seed={} dimension={} chunks={}/{} status={} parked={} surfaceBusy={}",
+                WYWFClient.LOGGER.debug("[Relief loading] no new chunks for {}s: seed={} dimension={} chunks={}/{} status={} parked={} surfaceBusy={}",
                         idleSeconds, source.result().seed, dimension.id, ready, caveTiles.length,
                         source.summary().status(), source.parked(), source.surfaceBusy());
             }
@@ -745,6 +816,15 @@ final class ReliefScreen extends DiyLegacyScreen {
                     : hasImage ? "relief_loading_chunks" : caves ? "relief_cave_wait" : "relief_wait";
             label = MapTexts.label(key);
         }
+        if (label == null || !loading) {
+            if (gpuUnavailable) label = MapTexts.label("relief_gpu_unavailable");
+            else if (gpuPausedForHeap) label = MapTexts.label("relief_gpu_waiting");
+        } else if (gpuPausedForHeap && !gpuUnavailable) {
+            label = Component.literal(label.getString() + " · " + MapTexts.text("relief_gpu_waiting"));
+        }
+        if (failed) label = MapTexts.label("relief_chunks_failed", missing);
+        else if (!loading && ready == 0 && source.allowsMissingReliefChunks())
+            label = MapTexts.label("relief_saved_empty");
         if (label != null) {
             int status = hasImage ? mapTop + 6 : (footer + 12) / 2;
             var message = font.plainSubstrByWidth(label.getString(), Math.max(1, width - 36));
@@ -1029,7 +1109,7 @@ final class ReliefScreen extends DiyLegacyScreen {
         if (probe == null) return;
         double u = (mouseX - 12) / (width - 24), v = (mouseY - mapTop) / mapHeight();
         if (probe.revision() != regionRevision || mesh == null || (!gpuImage && displayedProbeFaces == null)) {
-            WYWFClient.LOGGER.info("[Relief probe] Waiting for a frame from the current region");
+            WYWFClient.LOGGER.debug("[Relief probe] Waiting for a frame from the current region");
             return;
         }
         int px = Math.clamp((int)(u * probe.width()), 0, probe.width() - 1);
@@ -1038,7 +1118,7 @@ final class ReliefScreen extends DiyLegacyScreen {
                 probe.pitch(), probe.zoom(), dimension, probe.underRoof(), fog, probe.y(), probe.span(),
                 probe.panX(), probe.panY()) : displayedProbeFaces[py * probe.width() + px];
         if (face == ReliefRaster.PROBE_EDGE_FOG) {
-            WYWFClient.LOGGER.info("[Relief probe] seed={} dimension={} hit=edge-fog reason=map-boundary",
+            WYWFClient.LOGGER.debug("[Relief probe] seed={} dimension={} hit=edge-fog reason=map-boundary",
                     source.result().seed, dimension.id);
             return;
         }
@@ -1049,12 +1129,12 @@ final class ReliefScreen extends DiyLegacyScreen {
             String block = sampledBlock(x, y, z);
             int color = mesh.faces()[face + 2];
             if (color == ReliefTile.CAVE_SHADOW) {
-                WYWFClient.LOGGER.info("[Relief probe] seed={} dimension={} hit=cave-shadow xyz=({},{},{}) reason=surface-sample-limit",
+                WYWFClient.LOGGER.debug("[Relief probe] seed={} dimension={} hit=cave-shadow xyz=({},{},{}) reason=surface-sample-limit",
                         source.result().seed, dimension.id, x, y, z);
                 return;
             }
             int material = color & ReliefTile.FACE_TYPE;
-            WYWFClient.LOGGER.info("[Relief probe] seed={} dimension={} hit=block block={} xyz=({},{},{}) face={} layer={}",
+            WYWFClient.LOGGER.debug("[Relief probe] seed={} dimension={} hit=block block={} xyz=({},{},{}) face={} layer={}",
                     source.result().seed, dimension.id, block == null ? "unavailable" : block, x, y, z, mesh.faces()[face] % 6,
                                         material == ReliefTile.WATER_FACE ? "water" : ReliefTile.plant(material) ? "plant"
                             : ReliefTile.shaped(material) ? "thin-block" : "terrain");
@@ -1082,7 +1162,7 @@ final class ReliefScreen extends DiyLegacyScreen {
                         + "/meshFaces=" + probeMeshFaces(x, y, z));
             }
         }
-        WYWFClient.LOGGER.info("[Relief probe] seed={} dimension={} hit=background block=none reason=no-rasterized-face sampledNearRay={} traceXZ={},{}",
+        WYWFClient.LOGGER.debug("[Relief probe] seed={} dimension={} hit=background block=none reason=no-rasterized-face sampledNearRay={} traceXZ={},{}",
                 source.result().seed, dimension.id, candidates, centerX, centerZ);
     }
 

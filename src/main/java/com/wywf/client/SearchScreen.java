@@ -187,15 +187,8 @@ public final class SearchScreen extends Screen {
         descriptionOffset = Math.max(0, Math.min(descriptionOffset, descriptionLines.size() - descriptionRows));
 
         if (session.start()) {
-            if (reuseHistory) {
-                closeVerificationWorlds();
-                var shortlist = new CandidateReview(history, null, config.sortCandidatesByDistance());
-                for (var result : history) {
-                    var summary = historyReview.verification(result);
-                    if (summary != null) shortlist.recordVerification(result, summary);
-                }
-                finalizer = new FinalSearchTask(this, parentScreen, parsedQuery, config, shortlist, null);
-            } else startSearch();
+            if (reuseHistory) closeVerificationWorlds();
+            else startSearch();
         }
     }
 
@@ -338,6 +331,16 @@ public final class SearchScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
+        if (reuseHistory) {
+            reuseHistory = false;
+            var restored = new CandidateReview(history, null, false);
+            for (var result : history) {
+                var summary = historyReview.verification(result);
+                if (summary != null) restored.recordVerification(result, summary);
+            }
+            finishSearch(restored, MapTexts.text("history_restored"));
+            return;
+        }
         if(finalizer!=null&&activeSearcher!=null&&!finishing){
             if (denseCheck != null && denseCheck.isDone()) {
                 boolean retry = false;

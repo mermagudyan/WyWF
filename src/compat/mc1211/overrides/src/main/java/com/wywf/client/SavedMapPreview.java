@@ -14,6 +14,9 @@ import java.util.function.Function;
 final class SavedMapPreview implements WorldMapSource {
     private final WorldMapSource original;
     private final Path directory;
+    private final Path originalDirectory;
+    private final Path localMetadata;
+    private final SavedWorldMaps.Compatibility compatibility;
     private final SavedAtlas atlas;
     private final java.util.Queue<Runnable> waiting=new ConcurrentLinkedQueue<>();
     private final Set<VerifiedAnchor> discoveries = new CopyOnWriteArraySet<>();
@@ -29,16 +32,25 @@ final class SavedMapPreview implements WorldMapSource {
     private final SurfaceCache surfaces=new SurfaceCache(1024);
     private final SurfaceCache endSurfaces = new SurfaceCache(1024);
     private volatile boolean closed;
-    private boolean failed;
-    SavedMapPreview(WorldMapSource source, Path directory) {
+    private volatile boolean failed;
+    SavedMapPreview(SavedWorldMaps.Opened opened, Path originalDirectory, Path directory) {
+        var source = opened.map();
         original = source;
+        this.originalDirectory = originalDirectory;
         this.directory = directory;
+        compatibility = opened.compatibility();
+        String key = UUID.nameUUIDFromBytes(originalDirectory.toAbsolutePath().normalize().toString()
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        localMetadata = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()
+                .resolve("wywf/world-maps").resolve(key);
         atlas = new SavedAtlas(directory, source.result().seed);
         if (source.surface() != null) surfaces.put(source.surface());
         var matches = Set.copyOf(source.anchors());
         try {
-            SavedWorldMaps.readDiscoveries(directory, source.result().seed,
-                    net.minecraft.SharedConstants.getCurrentVersion().getId()).ifPresent(data -> {
+            String version = net.minecraft.SharedConstants.getCurrentVersion().getId();
+            var stored = SavedWorldMaps.readDiscoveries(localMetadata, source.result().seed, version);
+            if (stored.isEmpty()) stored = SavedWorldMaps.readDiscoveries(originalDirectory, source.result().seed, version);
+            stored.ifPresent(data -> {
                 discoveries.addAll(data.anchors());
                 discoveries.removeAll(matches);
                 features.addAll(data.features());
@@ -51,44 +63,73 @@ final class SavedMapPreview implements WorldMapSource {
         }
     }
     SavedAtlas atlas() { return atlas; }
+    Path originalDirectory() { return originalDirectory; }
+    Path localMetadata() { return localMetadata; }
+    boolean savedOnly() { return !canGenerate(); }
+    String compatibilityLabel() {
+        return "saved_compatibility_" + (failed ? SavedWorldMaps.Compatibility.LIMITED : compatibility)
+                .name().toLowerCase(Locale.ROOT);
+    }
+    private boolean canGenerate() { return compatibility == SavedWorldMaps.Compatibility.VERIFIED && !failed; }
 
     void requestAtlas(DimensionSpace dimension, com.wywf.map.MapViewport view) {
         if (!closed) atlas.request(dimension, view, this::savedBiomes);
     }
 
     private boolean ensure() {
-        if(closed||failed)return false;
+        if (closed || !canGenerate()) return false;
         if(preview!=null&&preview.cancelled())preview=null;
         if(preview!=null)return true;
         if(PreviewWorld.active()!=null)return false;
         var client=Minecraft.getInstance();
         Screen owner=ClientPlatform.screen(client);
         CreateWorldScreen creator=null;
-        try(var access=client.getLevelSource().validateAndCreateAccess(directory.getFileName().toString())){
-            var data=new WorldOpenFlows(client,client.getLevelSource()).recreateWorldData(access);
-            biomeRegistry = data.getSecond().worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.BIOME);
-            biomeRegistryLoaded = true;
-            var packs=CreateWorldScreen.createTempDataPackDirFromExistingWorld(directory.resolve("datapacks"),client);
-            creator=CreateWorldScreen.createFromExisting(client, owner,data.getFirst(),data.getSecond(),packs);
-            preview=PreviewWorld.beginMap(creator,original.result(),original.config(),owner);
-            return true;
+        Path copy = null;
+        try {
+            copy = PreviewDirectory.copyMetadata(client.getLevelSource().getBaseDir(), directory);
+            try (var access = client.getLevelSource().validateAndCreateAccess(copy.getFileName().toString())) {
+                var data=new WorldOpenFlows(client,client.getLevelSource()).recreateWorldData(access);
+                biomeRegistry = data.getSecond().worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.BIOME);
+                biomeRegistryLoaded = true;
+                var packs=CreateWorldScreen.createTempDataPackDirFromExistingWorld(copy.resolve("datapacks"),client);
+                creator=CreateWorldScreen.createFromExisting(client, owner,data.getFirst(),data.getSecond(),packs);
+                preview=PreviewWorld.beginMap(creator,original.result(),original.config(),owner);
+                return true;
+            }
         }catch(PreviewWorld.BusyException busy){return false;}
         catch(Exception error){
             failed=true;
             com.wywf.WYWFClient.LOGGER.warn("Could not prepare saved map discovery",error);
             return false;
         }
-        finally{HiddenWorldSettings.release(creator);}
+        finally {
+            HiddenWorldSettings.release(creator);
+            if (copy != null) {
+                try { PreviewDirectory.discard(client.getLevelSource().getBaseDir(), copy); }
+                catch (java.io.IOException cleanup) {
+                    com.wywf.WYWFClient.LOGGER.warn("Could not remove temporary world metadata copy", cleanup);
+                }
+            }
+        }
     }
     private net.minecraft.core.HolderGetter<net.minecraft.world.level.biome.Biome> savedBiomes() {
-        if (!SavedSurfaceReader.supportsRegionFiles() || biomeRegistryLoaded) return biomeRegistry;
+        if (biomeRegistryLoaded || !SavedRegions.hasDatapacks(directory)) return biomeRegistry;
         biomeRegistryLoaded = true;
         var client = Minecraft.getInstance();
-        try (var access = client.getLevelSource().validateAndCreateAccess(directory.getFileName().toString())) {
-            var data = new WorldOpenFlows(client, client.getLevelSource()).recreateWorldData(access);
-            biomeRegistry = data.getSecond().worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.BIOME);
+        Path saves = client.getLevelSource().getBaseDir(), copy = null;
+        try {
+            copy = PreviewDirectory.copyMetadata(saves, directory);
+            try (var access = client.getLevelSource().validateAndCreateAccess(copy.getFileName().toString())) {
+                var data = new WorldOpenFlows(client, client.getLevelSource()).recreateWorldData(access);
+                biomeRegistry = data.getSecond().worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.BIOME);
+            }
         } catch (Exception error) {
             com.wywf.WYWFClient.LOGGER.debug("Could not load saved map biomes", error);
+        } finally {
+            if (copy != null) try { PreviewDirectory.discard(saves, copy); }
+            catch (java.io.IOException cleanup) {
+                com.wywf.WYWFClient.LOGGER.warn("Could not remove temporary world metadata copy", cleanup);
+            }
         }
         return biomeRegistry;
     }
@@ -98,6 +139,7 @@ final class SavedMapPreview implements WorldMapSource {
         Runnable work;while((work=queue.poll())!=null)work.run();
     }
     private <T> CompletableFuture<List<T>> request(Function<PreviewWorld.Session,CompletableFuture<List<T>>> work,Set<T> destination){
+        if (!canGenerate()) return CompletableFuture.completedFuture(List.of());
         var answer=new CompletableFuture<List<T>>();
         Runnable pending = () -> {
             if (answer.isDone()) return;
@@ -136,7 +178,7 @@ final class SavedMapPreview implements WorldMapSource {
                     .thenComposeAsync(page -> {
                         if (closed) return CompletableFuture.completedFuture(List.of());
                         for (var item : page.features()) if (features.size() < 4096) features.add(item);
-                        if (!page.incomplete()) return CompletableFuture.completedFuture(page.features());
+                        if (!page.incomplete() || !canGenerate()) return CompletableFuture.completedFuture(page.features());
                         return request(p -> p.discoverFeatures(x, z, selected, page.savedChunks()), features)
                                 .thenApply(generated -> {
                                     var found = new ArrayList<>(page.features());
@@ -156,22 +198,29 @@ final class SavedMapPreview implements WorldMapSource {
                                                                   java.util.function.Consumer<List<ReliefTile>> partial) {
         var answer = new CompletableFuture<List<ReliefTile>>();
         var biomes = savedBiomes();
-        var read = MapBackground.io(() -> SavedSurfaceReader.reliefPage(directory, result().seed, request, biomes, alreadyShown));
+        record DiskPage(List<ReliefTile> tiles, Set<Long> occupied) {}
+        var read = MapBackground.io(() -> {
+            var tiles = SavedSurfaceReader.reliefPage(directory, result().seed, request, biomes, alreadyShown);
+            var occupied = !canGenerate() ? Set.<Long>of() : SavedRegions.chunks(directory, request.dimension(),
+                    new SurfaceWindow(request.x(), request.z(), ReliefBlocks.SIZE, ReliefBlocks.SIZE));
+            return new DiskPage(tiles, occupied);
+        });
         answer.whenComplete((tiles, error) -> { if (answer.isCancelled()) read.cancel(false); });
-        read.whenComplete((saved, error) -> {
+        read.whenComplete((page, error) -> {
                     if (answer.isCancelled()) return;
                     if (error != null) { answer.completeExceptionally(error); return; }
+                    var saved = page.tiles();
+                    if (!canGenerate()) { answer.complete(saved); return; }
                     int side = ReliefBlocks.SIZE / 16;
                     var existing = new HashSet<>(alreadyShown);
+                    existing.addAll(page.occupied());
                     for (var tile : saved) existing.add(SurfaceCache.key(tile.x(), tile.z()));
                     if (existing.size() == side * side) { answer.complete(saved); return; }
                     if (!saved.isEmpty()) partial.accept(saved);
                     Runnable generate = () -> {
                         if (answer.isCancelled()) return;
-                        if (closed || failed || preview == null) {
-                            answer.completeExceptionally(new IllegalStateException("Saved world preview unavailable"));
-                            return;
-                        }
+                        if (closed) { answer.cancel(false); return; }
+                        if (!canGenerate() || preview == null) { answer.complete(saved); return; }
                         var generated = preview.reliefPage(request, existing, partial);
                         answer.whenComplete((tiles, failure) -> { if (answer.isCancelled()) generated.cancel(false); });
                         generated.whenComplete((tiles, failure) -> {
@@ -189,6 +238,14 @@ final class SavedMapPreview implements WorldMapSource {
                     answer.whenComplete((tiles, failure) -> { if (answer.isCancelled()) waiting.remove(generate); });
                 });
         return answer;
+    }
+
+    @Override public void releaseReliefChunks(DimensionSpace dimension) {
+        if (preview != null && !closed && !failed) preview.releaseReliefChunks(dimension);
+    }
+
+    @Override public void restartRelief() {
+        if (preview != null && !closed && !failed) preview.restartRelief();
     }
 
     public void tickMap(){
@@ -217,7 +274,7 @@ final class SavedMapPreview implements WorldMapSource {
                 com.wywf.WYWFClient.LOGGER.debug("Unable to read saved surface", error);
             }
             diskRead = null;
-            if (!allowSurfaceGeneration || hasSurfacePage(position)) {
+            if (!allowSurfaceGeneration || !canGenerate() || hasSurfacePage(position)) {
                 pendingSurface = null;
                 return;
             }
@@ -241,6 +298,7 @@ final class SavedMapPreview implements WorldMapSource {
     }
 
     public void closeMap(){
+        if (closed) return;
         closed=true;
         pauseSurface();
         surfaces.clear();
@@ -248,12 +306,24 @@ final class SavedMapPreview implements WorldMapSource {
         try {
             var unqualified = new LinkedHashSet<>(discoveries);
             unqualified.removeAll(anchors());
-            SavedWorldMaps.writeDiscoveries(directory, new SavedWorldMaps.Discoveries(result().seed,
+            SavedWorldMaps.writeDiscoveries(localMetadata, new SavedWorldMaps.Discoveries(result().seed,
                     net.minecraft.SharedConstants.getCurrentVersion().getId(), List.copyOf(unqualified), mapFeatures()));
         } catch (java.io.IOException error) {
             com.wywf.WYWFClient.LOGGER.warn("Could not save map discoveries", error);
         }
+        if (!directory.equals(originalDirectory)) discardCopy(directory);
     }
+
+    static void discardCopy(Path copy) {
+        MapBackground.io(() -> {
+            try { PreviewDirectory.discard(copy.getParent(), copy); }
+            catch (java.io.IOException error) {
+                com.wywf.WYWFClient.LOGGER.warn("Could not discard temporary saved map copy", error);
+            }
+            return null;
+        });
+    }
+
     public SearchResult result(){return original.result();}public ParsedQuery query(){return original.query();}public SearchConfig config(){return original.config();}
     public VerificationSummary summary(){return original.summary();}public SurfaceSnapshot surface(){return preview!=null&&preview.surface()!=null?preview.surface():original.surface();}
     public List<SurfaceSnapshot> surfaceTiles(){return surfaces.tiles();}public SurfaceCache surfaceCache(){return surfaces;}
@@ -282,9 +352,10 @@ final class SavedMapPreview implements WorldMapSource {
         return List.copyOf(all);
     }
     public List<MapFeature> mapFeatures(){return List.copyOf(features);}public List<LootWitness> loot(){return original.loot();}
-    public boolean surfaceExpandable(){return true;}
+    public boolean surfaceExpandable(){return canGenerate();}
+    @Override public boolean allowsMissingReliefChunks() { return true; }
     public boolean surfaceBusy(){return pendingSurface!=null||!waiting.isEmpty()||preview!=null&&(!preview.summary().terminal()||preview.surfaceBusy());}
-    public boolean cancelled(){return closed||failed;}
+    public boolean cancelled(){return closed;}
     public void requestSurface(int x, int z) {
         requestSurface(DimensionSpace.OVERWORLD, x, z);
     }

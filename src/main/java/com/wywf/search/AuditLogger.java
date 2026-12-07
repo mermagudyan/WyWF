@@ -25,12 +25,12 @@ public final class AuditLogger {
             logPath = gameDir.resolve("wywf-audit.jsonl");
             Files.deleteIfExists(logPath);
             Files.writeString(logPath, "");
-            LOGGER.warn("[AuditLogger] Audit log enabled → {}", logPath.toAbsolutePath());
+            LOGGER.debug("[AuditLogger] Audit log enabled → {}", logPath.toAbsolutePath());
         } catch (Exception e) {
             // Fallback: write to current directory
             logPath = Path.of("wywf-audit.jsonl");
             try { Files.deleteIfExists(logPath); } catch (IOException ignored) {}
-            LOGGER.warn("[AuditLogger] Using fallback path: {}", logPath.toAbsolutePath());
+            LOGGER.debug("[AuditLogger] Using fallback path: {}", logPath.toAbsolutePath());
         }
     }
 

@@ -83,17 +83,11 @@ public final class SavedSurfaceReader {
     private SavedSurfaceReader(Path world, DimensionSpace dimension, HolderGetter<Biome> biomeRegistry) {
         this.dimension = dimension;
         this.biomeRegistry = biomeRegistry;
-        var key = switch (dimension) {
-            case OVERWORLD -> Level.OVERWORLD;
-            case NETHER -> Level.NETHER;
-            case END -> Level.END;
-        };
-        directory = DimensionType.getStorageFolder(key, world).resolve("region");
+        directory = SavedRegions.readFolder(world, dimension);
     }
 
     public static Map<Long, SurfaceSnapshot> readVisited(Path world, long seed, DimensionSpace dimension, List<Long> keys,
                                                          HolderGetter<Biome> biomes) {
-        if (biomes == null && hasDatapacks(world)) return Map.of();
         var reader = new SavedSurfaceReader(world, dimension, biomes);
         var result = new HashMap<Long, SurfaceSnapshot>();
         for (long key : keys) {
@@ -105,7 +99,6 @@ public final class SavedSurfaceReader {
 
     public static List<SurfaceSnapshot> read(Path world, long seed, DimensionSpace dimension, int x, int z,
                                              HolderGetter<Biome> biomes) {
-        if (biomes == null && hasDatapacks(world)) return List.of();
         var reader = new SavedSurfaceReader(world, dimension, biomes);
         var result = new ArrayList<SurfaceSnapshot>();
         int startX = (x - 32) & ~15, startZ = (z - 32) & ~15;
@@ -123,7 +116,6 @@ public final class SavedSurfaceReader {
 
     public static List<ReliefTile> reliefPage(Path world, long seed, ReliefRequest request, HolderGetter<Biome> biomes,
                                             java.util.Set<Long> alreadyShown) {
-        if (biomes == null && hasDatapacks(world)) return List.of();
         var reader = new SavedSurfaceReader(world, request.dimension(), biomes);
         var result = new ArrayList<ReliefTile>();
         var manager = new BiomeManager(reader::noiseBiome, BiomeManager.obfuscateSeed(seed));
@@ -190,16 +182,6 @@ public final class SavedSurfaceReader {
         }
     }
 
-    private static boolean hasDatapacks(Path world) {
-        Path packs = world.resolve("datapacks");
-        if (!Files.isDirectory(packs)) return false;
-        try (var entries = Files.list(packs)) {
-            return entries.findAny().isPresent();
-        } catch (IOException unavailable) {
-            return true;
-        }
-    }
-
     private Chunk chunk(int x, int z) {
         return chunks.computeIfAbsent(SurfaceCache.key(x << 4, z << 4), key -> {
             try {
@@ -241,8 +223,9 @@ public final class SavedSurfaceReader {
     }
 
     private CompoundTag readChunk(int x, int z) throws IOException {
+        if (directory == null) return null;
         Path region = directory.resolve("r." + (x >> 5) + "." + (z >> 5) + ".mca");
-        if (!Files.isRegularFile(region)) return null;
+        if (!Files.isRegularFile(region, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
         try (var file = FileChannel.open(region)) {
             ByteBuffer header = ByteBuffer.allocate(4);
             if (!readFully(file, header, 4L * ((x & 31) + (z & 31) * 32))) return null;
@@ -260,9 +243,14 @@ public final class SavedSurfaceReader {
             if (!readFully(file, payload, start + 5)) return null;
             try (var input = new DataInputStream(compression.wrap(new ByteArrayInputStream(payload.array())))) {
                 var root = NbtIo.read(input, NbtAccounter.create(16L * 1024 * 1024));
-                if (root.getInt("DataVersion") != SharedConstants.getCurrentVersion().getDataVersion().getVersion()
-                        || root.getInt("xPos") != x || root.getInt("zPos") != z
-                        || !root.getString("Status").equals("minecraft:full")) return null;
+                int dataVersion = root.getInt("DataVersion");
+                int current = SharedConstants.getCurrentVersion().getDataVersion().getVersion();
+                if (dataVersion <= 0 || dataVersion > current
+                        || root.getInt("xPos") != x || root.getInt("zPos") != z) return null;
+                if (dataVersion < current && !root.contains("sections")) return null;
+                if (dataVersion < current) root = net.minecraft.util.datafix.DataFixTypes.CHUNK.updateToCurrentVersion(
+                        net.minecraft.util.datafix.DataFixers.getDataFixer(), root, dataVersion);
+                if (!root.getString("Status").equals("minecraft:full")) return null;
                 return root;
             }
         }

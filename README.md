@@ -55,8 +55,10 @@ Keywords are recognized in **Russian and English**.
   **3D view here** moves the area being loaded to the spot you clicked.
   **Go to structure** centers the view on a structure.
 - **In a world.** Open the map with **M** or the compass in the pause menu.
-  Explored chunks and discovered structures can be saved locally. Worlds
-  created through WyWF can also be opened on the map from the world list.
+  Explored chunks and discovered structures can be saved locally.
+- **Saved worlds.** Use the compass in the world list to view saved chunks in
+  2D or 3D. For older saves, WyWF asks before making a temporary copy of the map
+  data. Saves from a newer Minecraft version require a compatible client.
 
 ## Query language
 

@@ -348,7 +348,53 @@ public final class PreviewWorld {
             return future;
         }
 
+        private final java.util.concurrent.ConcurrentHashMap<DimensionSpace, Long> reliefUnloads =
+                new java.util.concurrent.ConcurrentHashMap<>();
+
+        @Override public void releaseReliefChunks(DimensionSpace dimension) {
+            reliefUnloads.put(dimension, System.nanoTime() + TimeUnit.SECONDS.toNanos(10));
+        }
+
+        void tickReliefUnloads(QuietIntegratedServer owner) {
+            if (owner != server || joined || cancelled || closing.get() || reliefUnloads.isEmpty()) return;
+            long now = System.nanoTime();
+            long budget = now + TimeUnit.MILLISECONDS.toNanos(2);
+            for (var request : reliefUnloads.entrySet()) {
+                var dimension = request.getKey();
+                if (now >= request.getValue()) {
+                    reliefUnloads.remove(dimension, request.getValue());
+                    continue;
+                }
+                // the private integrated server skips normal world ticks while it has no player
+                var level = owner.getLevel(levelKey(dimension));
+                if (level != null) level.getChunkSource().tick(() -> System.nanoTime() < budget, false);
+            }
+        }
+
+        private boolean restartRelief;
+        private volatile boolean discardReliefChunks;
+
+        boolean discardReliefChunks() {
+            return discardReliefChunks;
+        }
+
+        @Override public void restartRelief() {
+            restartRelief = true;
+        }
+
         public void tickMap(){
+            if (restartRelief) {
+                if (mapBusy.get() || surfaceBusy.get() || closing.get()) return;
+                restartRelief = false;
+                if (!cancelled && !joined && !parked && server != null && parkable(mapOnly, summary.status())) {
+                    org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).debug(
+                            "Restarting 3D preview generator for seed {} after Java heap pressure", result.seed);
+                    // the renderer already holds sampled tiles; saving generated chunks here prolongs low-heap shutdown
+                    discardReliefChunks = true;
+                    park();
+                    return;
+                }
+            }
             if(pendingSurface!=null&&!mapBusy.get()&&!surfaceBusy.get()&&!closing.get()){
                 var position=pendingSurface;
                 pendingSurface=null;
@@ -414,6 +460,7 @@ public final class PreviewWorld {
             pauseSurface = false;
         }
         public void pauseSurface(){
+            restartRelief = false;
             pendingSurface=null;
             pauseSurface=true;if(!surfaceBusy.get()&&!mapBusy.get())park();
         }
@@ -427,13 +474,16 @@ public final class PreviewWorld {
         private final Set<ChunkKey> verificationFullChunks = com.wywf.client.OnlineSearchBenchmark.enabled() ? new HashSet<>() : null;
         public record VerificationProfile(long nanos, int chunkCount, int fullChunks) {}
         public VerificationProfile verificationProfile() { return verificationProfile; }
-        public net.minecraft.server.level.ServerLevel level(DimensionSpace dimension) {
-            var key = switch (dimension) {
+        private static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> levelKey(DimensionSpace dimension) {
+            return switch (dimension) {
                 case OVERWORLD -> net.minecraft.world.level.Level.OVERWORLD;
                 case NETHER -> net.minecraft.world.level.Level.NETHER;
                 case END -> net.minecraft.world.level.Level.END;
             };
-            var level = server.getLevel(key);
+        }
+
+        public net.minecraft.server.level.ServerLevel level(DimensionSpace dimension) {
+            var level = server.getLevel(levelKey(dimension));
             if (level == null) throw new BudgetExceeded("Dimension unavailable: " + dimension.id);
             return level;
         }
@@ -511,6 +561,7 @@ public final class PreviewWorld {
                             || !surfaceBusy.compareAndSet(false, true)) return;
                     pauseSurface = false;
                     if (reopen) {
+                        discardReliefChunks = false;
                         expanding = request;
                         progress = com.wywf.client.ClientPlatform.screen(Minecraft.getInstance());
                         parked = false;

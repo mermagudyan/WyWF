@@ -19,6 +19,11 @@ final class QuietIntegratedServer extends IntegratedServer {
     }
     private boolean starting;
 
+    @Override public void tickServer(java.util.function.BooleanSupplier haveTime) {
+        super.tickServer(haveTime);
+        if (owner != null) owner.tickReliefUnloads(this);
+    }
+
     @Override public boolean initServer() {
         starting = true;
         try {
@@ -35,7 +40,8 @@ final class QuietIntegratedServer extends IntegratedServer {
 
     @Override public boolean saveAllChunks(boolean silent, boolean flush, boolean force) {
         // a cancelled preview is discarded after the server closes its storage
-        return (owner == null || !owner.cancelled()) && super.saveAllChunks(silent, flush, force);
+        return (owner == null || !owner.cancelled() && !owner.discardReliefChunks())
+                && super.saveAllChunks(silent, flush, force);
     }
 
     @Override public void onServerCrash(CrashReport report) {

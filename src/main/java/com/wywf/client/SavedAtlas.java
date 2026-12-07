@@ -32,6 +32,8 @@ final class SavedAtlas {
         final SurfaceCache surfaces = new SurfaceCache(2048);
         final Set<Long> absent = new HashSet<>();
         CompletableFuture<Map<Long, SurfaceSnapshot>> read;
+        SurfaceWindow diskWindow;
+        CompletableFuture<Set<Long>> diskIndex;
 
         History(Path world, DimensionSpace dimension) {
             index = MapBackground.io(() -> AtlasHistory.read(AtlasHistory.index(world), dimension));
@@ -59,13 +61,20 @@ final class SavedAtlas {
 
     void request(DimensionSpace dimension, MapViewport view, Supplier<HolderGetter<Biome>> biomes) {
         var history = history(dimension);
-        if (history.read != null || history.index.isCompletedExceptionally()) return;
-        var chunks = history.index.getNow(null);
-        if (chunks == null || chunks.loaded().isEmpty()) return;
+        if (history.read != null) return;
         var window = SurfaceWindow.around(view, 2048);
+        if (!window.equals(history.diskWindow)) {
+            if (history.diskIndex != null) history.diskIndex.cancel(false);
+            history.diskWindow = window;
+            history.diskIndex = MapBackground.io(() -> com.wywf.verify.SavedRegions.chunks(world, dimension, window));
+            return;
+        }
+        if (!history.diskIndex.isDone() || history.diskIndex.isCompletedExceptionally()) return;
+        var loaded = history.diskIndex.getNow(Set.of());
+        if (loaded.isEmpty()) return;
         history.surfaces.protect(window);
         var missing = new ArrayList<Long>();
-        for (long key : chunks.loaded()) {
+        for (long key : loaded) {
             int x = (int)(key >> 32) << 4, z = (int)key << 4;
             if (window.contains(x, z) && !history.absent.contains(key) && history.surfaces.get(x, z) == null)
                 missing.add(key);

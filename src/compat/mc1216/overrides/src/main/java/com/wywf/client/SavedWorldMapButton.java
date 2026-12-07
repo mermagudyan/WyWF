@@ -22,7 +22,7 @@ public final class SavedWorldMapButton extends ConstructorCompassButton implemen
     private Future<?> pending;
     private String selected;
     private long revision;
-    private SavedWorldMap data;
+    private SavedWorldMaps.Opened data;
     private boolean mapVisible;
 
     public boolean mapVisible() { return mapVisible; }
@@ -45,7 +45,55 @@ public final class SavedWorldMapButton extends ConstructorCompassButton implemen
     private void open() {
         if (!active || data == null || directory == null) return;
         mapVisible = true;
-        Minecraft.getInstance().setScreen(new SurfaceMapScreen(owner, data, directory));
+        var client = Minecraft.getInstance();
+        var opened = data;
+        var world = directory;
+        if (opened.versionMatches()) {
+            client.setScreen(new SurfaceMapScreen(owner, opened, world, world));
+            return;
+        }
+        String savedVersion = opened.savedVersion().isBlank() ? MapTexts.text("saved_version_unknown") : opened.savedVersion();
+        String currentVersion = SharedConstants.getCurrentVersion().id();
+        if (opened.newerData()) {
+            client.setScreen(new SavedWorldWarningScreen(owner,
+                    MapTexts.label("saved_version_newer"),
+                    MapTexts.label("saved_version_newer_help", savedVersion, currentVersion),
+                    () -> client.setScreen(owner)));
+            return;
+        }
+        client.setScreen(new SavedWorldWarningScreen(owner,
+                MapTexts.label("saved_version_copy_help", savedVersion, currentVersion),
+                () -> copyAndOpen(client, opened, world), () -> client.setScreen(owner)));
+    }
+
+    private void copyAndOpen(Minecraft client, SavedWorldMaps.Opened opened, Path world) {
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        Runnable cancel = () -> {
+            cancelled.set(true);
+            client.setScreen(owner);
+        };
+        var progress = new net.minecraft.client.gui.screens.AlertScreen(cancel,
+                MapTexts.label("saved_version_copy"), MapTexts.label("saved_version_copy_wait"),
+                net.minecraft.network.chat.CommonComponents.GUI_CANCEL, true);
+        client.setScreen(progress);
+        Path previews = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("wywf/map-previews");
+        com.wywf.core.MapBackground.io(() -> {
+            try { return PreviewDirectory.copyMap(previews, world, cancelled::get); }
+            catch (java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
+        }).whenCompleteAsync((copy, error) -> {
+            if (cancelled.get() || ClientPlatform.screen(client) != progress) {
+                if (copy != null) SavedMapPreview.discardCopy(copy);
+                return;
+            }
+            if (error != null) {
+                com.wywf.WYWFClient.LOGGER.warn("Could not copy saved world for map preview", error);
+                client.setScreen(new net.minecraft.client.gui.screens.AlertScreen(() -> client.setScreen(owner),
+                        MapTexts.label("saved_version_copy"), MapTexts.label("saved_version_copy_failed")));
+                return;
+            }
+            var map = new SurfaceMapScreen(owner, opened, world, copy);
+            client.setScreen(map);
+        }, client);
     }
 
     private Path directory;
@@ -68,18 +116,23 @@ public final class SavedWorldMapButton extends ConstructorCompassButton implemen
         String gameVersion = SharedConstants.getCurrentVersion().id();
         var parser = com.wywf.WYWFClient.parser();
         pending = IO.submit(() -> {
-            SavedWorldMap restored = null;
-            try { restored = SavedWorldMaps.read(directory, parser, gameVersion).orElse(null); }
+            SavedWorldMaps.Opened restored = null;
+            try {
+                if (java.nio.file.Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        && directory.toRealPath().getParent().equals(root.toRealPath())) {
+                    restored = SavedWorldMaps.open(directory, parser, gameVersion).orElse(null);
+                }
+            }
             catch (Exception error) {
                 if (WyWFDebug.ENABLED) com.wywf.WYWFClient.LOGGER.warn("Saved map could not be read: {}", directory, error);
             }
-            SavedWorldMap loaded = restored;
+            SavedWorldMaps.Opened loaded = restored;
             client.execute(() -> {
                 if (version != revision || ClientPlatform.screen(client) != owner || !owner.children().contains(this)) return;
                 data = loaded;
                 active = data != null;
                 this.directory = active ? directory : null;
-                setTooltip(Tooltip.create(MapTexts.label(active ? "saved_open_help" : "saved_unavailable")));
+                setTooltip(Tooltip.create(MapTexts.label(active ? "saved_compatibility_" + data.compatibility().name().toLowerCase(java.util.Locale.ROOT) : "saved_unavailable")));
             });
         });
     }

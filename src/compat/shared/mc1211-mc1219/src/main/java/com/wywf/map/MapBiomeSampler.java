@@ -11,6 +11,9 @@ import java.util.*;
 final class MapBiomeSampler {
     final WorldContext context;
     private final BiomeManager blocks;
+    private final boolean overworld;
+    private record ClimateBiome(String id, float temperature, boolean cave) {}
+    private final Map<Holder<Biome>, ClimateBiome> metadata = new IdentityHashMap<>();
     private final Map<Long, Holder<Biome>> biomes = new LinkedHashMap<>(1024, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Long, Holder<Biome>> entry) { return size() > 65536; }
     };
@@ -19,6 +22,7 @@ final class MapBiomeSampler {
     };
     MapBiomeSampler(WorldContext context) {
         this.context = context;
+        overworld = context.noiseSettingsKey().equals(net.minecraft.world.level.levelgen.NoiseGeneratorSettings.OVERWORLD);
         blocks = new BiomeManager(this::noise, BiomeManager.obfuscateSeed(context.seed));
     }
     private Holder<Biome> noise(int x, int y, int z) {
@@ -27,19 +31,24 @@ final class MapBiomeSampler {
     private Holder<Biome> biome(int x, int y, int z, boolean fine) {
         return fine ? blocks.getBiome(new BlockPos(x,y,z)) : noise(x >> 2,y >> 2,z >> 2);
     }
-    private static String id(Holder<Biome> biome) { return biome.unwrapKey().orElseThrow().location().toString(); }
+    private ClimateBiome metadata(Holder<Biome> biome) {
+        return metadata.computeIfAbsent(biome, holder -> {
+            String id = holder.unwrapKey().orElseThrow().location().toString();
+            return new ClimateBiome(id, holder.value().getBaseTemperature(), BiomeMapColors.cave(id));
+        });
+    }
     BiomeMapSnapshot.Cell point(int x, int y, int z, boolean fine) {
-        var current = biome(x,y,z,fine);
-        if (current == null) throw new IllegalStateException("Missing biome");
-        boolean overworld = context.noiseSettingsKey().equals(net.minecraft.world.level.levelgen.NoiseGeneratorSettings.OVERWORLD);
+        var sampled = biome(x, y, z, fine);
+        if (sampled == null) throw new IllegalStateException("Missing biome");
+        var current = metadata(sampled);
         var upper = current;
-        if (overworld && (y < 64 || BiomeMapColors.cave(id(current)))) {
+        if (overworld && (y < 64 || current.cave())) {
             int reference = 128;
-            upper = biome(x,reference,z,fine);
-            while (BiomeMapColors.cave(id(upper)) && reference < 384) upper = biome(x,reference += 64,z,fine);
-            if (y >= 64 && BiomeMapColors.cave(id(current))) current = upper;
+            upper = metadata(biome(x, reference, z, fine));
+            while (upper.cave() && reference < 384) upper = metadata(biome(x, reference += 64, z, fine));
+            if (y >= 64 && current.cave()) current = upper;
         }
-        return new BiomeMapSnapshot.Cell(id(current),current.value().getBaseTemperature(),id(upper),upper.value().getBaseTemperature());
+        return new BiomeMapSnapshot.Cell(current.id(), current.temperature(), upper.id(), upper.temperature());
     }
     int riverAtQuart(int x, int y, int z) {
         var sample = noise(x, y, z);

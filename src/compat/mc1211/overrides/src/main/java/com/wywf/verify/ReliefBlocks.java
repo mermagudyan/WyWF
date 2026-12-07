@@ -166,13 +166,9 @@ public final class ReliefBlocks {
             int column = dz * 16 + dx, wx = x + dx, wz = z + dz;
             int y = top.applyAsInt(wx, wz);
             int rgb = 0;
-            // vanilla spikes place fire inside the crystal, one block above the bedrock
-            boolean crystal = y - 2 >= bottom && block.apply(pos.set(wx, y, wz)).is(Blocks.FIRE)
-                    && block.apply(pos.set(wx, y - 1, wz)).is(Blocks.BEDROCK)
-                    && block.apply(pos.set(wx, y - 2, wz)).is(Blocks.OBSIDIAN);
             while (y >= bottom) {
                 var state = block.apply(pos.set(wx, y, wz));
-                rgb = crystal ? ReliefTile.END_CRYSTAL : reliefColor(state, level, pos, palette);
+                rgb = endColor(state, level, pos, block, palette, bottom);
                 if (rgb != 0) break;
                 y--;
             }
@@ -183,13 +179,22 @@ public final class ReliefBlocks {
             for (int by = y; by >= bottom; by--) {
                 var state = block.apply(pos.set(wx, by, wz));
                 int offset = y - by;
-                int value = offset == 0 ? rgb : reliefColor(state, level, pos, palette);
+                int value = offset == 0 ? rgb : endColor(state, level, pos, block, palette, bottom);
                 columns.add(offset, value, debug ? debugBlockId(state) : 0);
                 if (traced) ReliefDiagnostics.sample(traceColumn, offset, wx, by, wz, state, sampleReason(state, value));
             }
             columns.endColumn(column, true);
         }
         return new ReliefTile(x, z, colors, heights, null, fog, null, 0, trace, null, columns.build(), null);
+    }
+
+    private static int endColor(BlockState state, BlockGetter level, BlockPos pos,
+                                Function<BlockPos, BlockState> block, Palette palette, int bottom) {
+        // the fire over a spike marks the crystal even when the cage roof is higher
+        if (state.is(Blocks.FIRE) && pos.getY() - 2 >= bottom
+                && block.apply(pos.below()).is(Blocks.BEDROCK)
+                && block.apply(pos.below(2)).is(Blocks.OBSIDIAN)) return ReliefTile.END_CRYSTAL;
+        return reliefColor(state, level, pos, palette);
     }
 
     public static int surfaceColor(BlockState state, BlockGetter level, BlockPos pos, int bottom,

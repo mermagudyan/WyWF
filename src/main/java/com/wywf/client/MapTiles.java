@@ -227,11 +227,14 @@ final class MapTiles implements AutoCloseable {
 
     void draw(GuiGraphics g, MapViewport view, int left, int top, boolean temperature, boolean overviewOnly) {
         var visible = new ArrayList<>(tiles.entrySet());
-        visible.sort(Comparator.comparingInt((Map.Entry<Key, Tile> e) -> e.getKey().step).reversed());
+        var coarseFirst = Comparator.comparingInt((Map.Entry<Key, Tile> e) -> e.getKey().step).reversed();
+        // keep fine tiles visible below the overview until its replacement arrives
+        visible.sort(overviewOnly ? Comparator.<Map.Entry<Key, Tile>, Boolean>comparing(e -> e.getKey().step >= step)
+                .thenComparing(coarseFirst) : coarseFirst);
         for (var entry : visible) {
             Key key = entry.getKey();
             Tile tile = entry.getValue();
-            if (key.y != y || overviewOnly && key.step < step) continue;
+            if (key.y != y) continue;
             int x = left + (int) Math.floor(view.pixelX(key.x * SIZE * key.step));
             int z = top + (int) Math.floor(view.pixelZ(key.z * SIZE * key.step));
             int right = left + (int) Math.floor(view.pixelX((key.x + 1) * SIZE * key.step));

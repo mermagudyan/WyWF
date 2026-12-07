@@ -16,6 +16,7 @@ public final class SavedWorldMaps {
     private static final long MAX_BYTES = 8L * 1024 * 1024;
     private static final int MAX_DISCOVERY_BYTES = 2 * 1024 * 1024;
     private static final String DISCOVERIES_FILE = "wywf/discoveries.json";
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(SavedWorldMaps.class);
     private static final Gson JSON = new Gson();
     private record Options(SearchConfig.SearchCenter center, int structureRadius, int biomeRadius, int step,
                            KeywordDictionary.Lang language) {
@@ -80,9 +81,18 @@ public final class SavedWorldMaps {
 
     public static void writeDiscoveries(Path directory, Discoveries data) throws IOException {
         if (data.anchors().isEmpty() && data.features().isEmpty()) return;
+        int anchors = data.anchors().size(), features = data.features().size();
+        if (anchors > 4096 || features > 4096) {
+            LOGGER.debug("Skipped map discoveries snapshot: anchors={}, features={} (limit 4096 each); keeping previous snapshot",
+                    anchors, features);
+            return;
+        }
         byte[] bytes = JSON.toJson(data).getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_DISCOVERY_BYTES || data.anchors().size() > 4096 || data.features().size() > 4096)
-            throw new IOException("Saved map discoveries exceed their file budget");
+        if (bytes.length > MAX_DISCOVERY_BYTES) {
+            LOGGER.debug("Skipped map discoveries snapshot: {} bytes (limit {}), anchors={}, features={}; keeping previous snapshot",
+                    bytes.length, MAX_DISCOVERY_BYTES, anchors, features);
+            return;
+        }
         Path file = directory.resolve(DISCOVERIES_FILE);
         Files.createDirectories(file.getParent());
         atomicWrite(file, bytes);
@@ -133,26 +143,87 @@ public final class SavedWorldMaps {
         } catch (RuntimeException error) { return Optional.empty(); }
     }
 
+    public enum Compatibility {
+        VERIFIED, EXISTING, LIMITED
+    }
+
+    public record Opened(SavedWorldMap map, Compatibility compatibility, String savedVersion, boolean versionMatches, boolean newerData) {}
+
+    public static Optional<Opened> open(Path directory, QueryParser parser, String version) throws IOException {
+        var info = worldInfo(directory);
+        if (info == null && !SavedRegions.hasTerrain(directory)) return Optional.empty();
+        boolean sameVersion = info != null && matchesVersion(info, version);
+        if (sameVersion && info.hasSeed()) {
+            Optional<SavedWorldMap> saved;
+            try {
+                saved = read(directory, parser, version).filter(map -> map.result().seed == info.seed());
+            } catch (IOException invalidMetadata) {
+                LOGGER.debug("Could not read WyWF metadata for world preview", invalidMetadata);
+                saved = Optional.empty();
+            }
+            if (saved.isPresent()) return Optional.of(new Opened(saved.get(), Compatibility.VERIFIED, info.version(), true, false));
+            if (!SavedRegions.hasDatapacks(directory))
+                return Optional.of(new Opened(snapshot(directory, info, version), Compatibility.EXISTING, info.version(), true, false));
+        }
+        var fallback = info == null ? new WorldInfo("", -1, 0L, false, 0, 64, 0) : info;
+        boolean newerData = !sameVersion && fallback.dataVersion() > 0 && fallback.dataVersion() > currentDataVersion();
+        return Optional.of(new Opened(snapshot(directory, fallback, version), Compatibility.LIMITED,
+                fallback.version(), sameVersion, newerData));
+    }
+
     private static Optional<SavedWorldMap> legacy(Path directory, String version) throws IOException {
         if (!PreviewDirectory.accepted(directory)) return Optional.empty();
-        Path dataFile = directory.resolve("level.dat");
-        if (!Files.isRegularFile(dataFile)) return Optional.empty();
-        var data = NbtIo.readCompressed(dataFile, NbtAccounter.create(16L * 1024 * 1024)).getCompoundOrEmpty("Data");
-        if (!version.equals(data.getCompoundOrEmpty("Version").getStringOr("Name", ""))) return Optional.empty();
-        var settings = data.getCompoundOrEmpty("WorldGenSettings");
-        Path settingsFile = directory.resolve("data/minecraft/world_gen_settings.dat");
-        if (settings.isEmpty() && Files.isRegularFile(settingsFile)) settings = NbtIo.readCompressed(
-                settingsFile, NbtAccounter.create(16L * 1024 * 1024)).getCompoundOrEmpty("data");
-        var seed = settings.getLong("seed");
-        if (seed.isEmpty()) return Optional.empty();
-        int x = data.getIntOr("SpawnX", 0), y = data.getIntOr("SpawnY", 64), z = data.getIntOr("SpawnZ", 0);
-        int[] spawn = data.getCompoundOrEmpty("spawn").getIntArray("pos").orElse(new int[0]);
-        if (spawn.length == 3) { x = spawn[0]; y = spawn[1]; z = spawn[2]; }
-        var result = new SearchResult(seed.get(), x, z, x, z, "", List.of(), List.of(), "");
+        var info = worldInfo(directory);
+        return info == null || !info.hasSeed() || !matchesVersion(info, version)
+                ? Optional.empty() : Optional.of(snapshot(directory, info, version));
+    }
+
+    private static boolean matchesVersion(WorldInfo info, String version) {
+        if (info.dataVersion() > 0) return info.dataVersion() == currentDataVersion();
+        return version.equals(info.version());
+    }
+
+    private record WorldInfo(String version, int dataVersion, long seed, boolean hasSeed, int x, int y, int z) {}
+
+    private static WorldInfo worldInfo(Path directory) throws IOException {
+        for (String name : List.of("level.dat", "level.dat_old")) {
+            Path file = directory.resolve(name);
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
+            try {
+                var data = readCompressed(file).getCompoundOrEmpty("Data");
+                if (data.isEmpty()) continue;
+                var settings = data.getCompoundOrEmpty("WorldGenSettings");
+                Path settingsFile = directory.resolve("data/minecraft/world_gen_settings.dat");
+                if (settings.isEmpty() && SavedRegions.regularFile(directory, settingsFile))
+                    settings = readCompressed(settingsFile).getCompoundOrEmpty("data");
+                int x = data.getIntOr("SpawnX", 0), y = data.getIntOr("SpawnY", 64), z = data.getIntOr("SpawnZ", 0);
+                int[] spawn = data.getCompoundOrEmpty("spawn").getIntArray("pos").orElse(new int[0]);
+                if (spawn.length == 3) { x = spawn[0]; y = spawn[1]; z = spawn[2]; }
+                return new WorldInfo(data.getCompoundOrEmpty("Version").getStringOr("Name", ""), data.getIntOr("DataVersion", -1), settings.getLong("seed").orElse(0L), settings.getLong("seed").isPresent(), x, y, z);
+            } catch (IOException | RuntimeException unreadable) {
+                LOGGER.debug("Could not read {} for world preview", name, unreadable);
+            }
+        }
+        return null;
+    }
+
+    private static SavedWorldMap snapshot(Path directory, WorldInfo info, String fallbackVersion) {
+        int x = info.x(), y = info.y(), z = info.z();
+        var result = new SearchResult(info.seed(), x, z, x, z, "", List.of(), List.of(), "");
         var summary = new VerificationSummary(VerificationSummary.Status.JOINED, x, y, z, List.of(), "");
-        String id = UUID.nameUUIDFromBytes(directory.getFileName().toString().getBytes(StandardCharsets.UTF_8)).toString();
-        return Optional.of(new SavedWorldMap(id, version, result, new ParsedQuery("", List.of()), SearchConfig.defaults(),
-                summary, null, List.of(), List.of()));
+        String id = UUID.nameUUIDFromBytes(directory.toAbsolutePath().normalize().toString()
+                .getBytes(StandardCharsets.UTF_8)).toString();
+        return new SavedWorldMap(id, info.version().isBlank() ? fallbackVersion : info.version(), result,
+                new ParsedQuery("", List.of()), SearchConfig.defaults(), summary, null, List.of(), List.of());
+    }
+
+    private static int currentDataVersion() {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        return net.minecraft.SharedConstants.getCurrentVersion().getDataVersion().getVersion();
+    }
+
+    private static net.minecraft.nbt.CompoundTag readCompressed(Path file) throws IOException {
+        return NbtIo.readCompressed(file, NbtAccounter.create(16L * 1024 * 1024));
     }
 
     private static void validateSurface(SurfaceSnapshot s, long seed) {
