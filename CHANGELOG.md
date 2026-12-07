@@ -3,7 +3,6 @@
 Written in plain language — every change, explained so anyone can understand.
 
 ## 2.0.0
-
 ### New
 - **A visual search constructor.** The compass next to the seed field opens a
   map and a list of conditions. Place biome and structure markers, edit their
@@ -13,6 +12,12 @@ Written in plain language — every change, explained so anyone can understand.
   and parentheses, ask for exact or minimum and maximum structure counts,
   and narrow supported targets with structure tags. The syntax and suggestion
   screens help identify conflicting conditions and edit the request
+- **More abandoned camp variants.** Search for a camp in a specific biome on
+  versions that have camps. For example, look for a cherry grove camp, a
+  dappled forest camp or a snowy taiga camp
+- **Icons for structures.** The constructor and maps show matching icons for
+  villages, witch huts, ruined portals, abandoned camp variants and other
+  structures
 - **Search for items in structure chests.** Use the item picker to select
   quantities and a container type where available. The game checks whether a
   single chest contains the requested items. Loot advice flags items or quantities
@@ -24,9 +29,9 @@ Written in plain language — every change, explained so anyone can understand.
 - **Browse candidate cards.** View candidate maps, open the details, and copy the
   seed or search-center coordinates. `Search more` adds candidates to the list.
   `Verify on server` checks the collected candidates on every page. The layout
-  is shared by offline and server-verified results.
-  Selected confirmed worlds have an animated pink-to-green border on 26.1 and 26.1.2,
-  or a burgundy-to-sulfur-yellow border on 26.2
+  is shared by offline and server-verified results
+  Selected confirmed worlds have an animated border in the palette for the
+  running Minecraft version
 - **Reuse searches from history.** For the same query and world settings, reopen
   saved offline candidates with their positions and biome distances, or recheck
   saved server-mode seeds against the current world generation
@@ -37,7 +42,8 @@ Written in plain language — every change, explained so anyone can understand.
   Generated top blocks are shown where terrain is available
 - **Inspect local terrain in 3D.** Open the relief view from the map and rotate,
   pan or zoom around the area. Underground shadows and underwater fog hide the
-  edges of the terrain cut. Biome color variations are stable for the same seed,
+  edges of the terrain cut. The End view can also use GPU rendering when the
+  option is enabled. Biome color variations are stable for the same seed,
   and nearby water colors blend across biome boundaries
 - **Open maps for worlds you already have.** The world list can open saved WyWF
   maps with the original search details. The in-world map marks your position
@@ -46,11 +52,12 @@ Written in plain language — every change, explained so anyone can understand.
   Dropdowns reveal text and icons inside their borders as they open, and can
   open upward when there is more room there. DIY Lib supplies the shared controls,
   vanilla-style buttons and keyboard navigation
+- **Ice Caves on Minecraft 26.4.** Find them through seed search, pick them in
+  the constructor, or view them on the underground biome map
 
 ### Changed
-- **Minecraft-specific builds.** One JAR covers Minecraft 26.1.x and 26.2.
-  Install it alongside the standalone 26.x edition of DIY Lib. WyWF uses the
-  running game's world-generation rules and screen APIs
+- **Minecraft-specific builds.** For WyWF to work, you need the DIY Lib
+  build for the same Minecraft version
 - **Search filters do less expensive work.** If a candidate already fails a
   structure condition, the search can skip the biome samples. Fast placement
   checks narrow the pool before deeper offline validation and optional local
@@ -66,10 +73,13 @@ Written in plain language — every change, explained so anyone can understand.
   headings and ordinary labels are easier to read. Sliders expose their current
   value and show clearly when another setting locks them
 - **“Did you mean?” and related dialogs use the same style.** Text wraps in a
-  textured panel with a gold title and standard Minecraft buttons. The suggested
+  textured panel with an animated accent and standard Minecraft buttons. The suggested
   words are highlighted so you can see what would change before applying them
 
 ### Fixed
+- **Nearby abandoned camps are found correctly.** `abandoned camp near me`
+  checks the nearby placements against the search center and reports the
+  nearest matching camp within range [(#1)](https://github.com/mermagudyan/WyWF/issues/1)
 - **Cave-biome distance ranges are respected.** A search for lush caves
   between two distances now checks that interval during both the first search
   and the deeper check, so a nearby patch outside the requested range cannot

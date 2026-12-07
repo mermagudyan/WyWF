@@ -13,9 +13,13 @@ public interface ReliefGpu extends AutoCloseable {
         return PlatformReliefGpu.available();
     }
 
+    static boolean requested() {
+        return !Boolean.getBoolean("wywf.relief.cpu")
+                && (Boolean.getBoolean("wywf.relief.gpu") || ConfigStore.load().gpuRelief());
+    }
+
     static ReliefGpu create(DimensionSpace dimension) {
-        if (Boolean.getBoolean("wywf.relief.cpu") || !available()) return null;
-        return Boolean.getBoolean("wywf.relief.gpu") || ConfigStore.load().gpuRelief() ? PlatformReliefGpu.create(dimension) : null;
+        return requested() && available() ? PlatformReliefGpu.create(dimension) : null;
     }
 
     boolean render(ReliefMesh mesh, int width, int height, int fog, float centerY,

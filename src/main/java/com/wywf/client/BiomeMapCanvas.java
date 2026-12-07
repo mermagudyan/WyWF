@@ -78,7 +78,7 @@ final class BiomeMapCanvas implements AutoCloseable {
     private BiomeMapCanvas(SearchResult result,int resolution,MapViewport shared,StructureLayers structures,BiomeMaps.Scope scope,boolean ownsScope, MapTiles reusedTiles) {
         this.scope=scope;
         this.ownsScope=ownsScope;
-        session=BiomeMaps.open(scope);
+        session = BiomeMaps.open(scope, resolution > 32);
         this.result = result;
         ownsTiles = reusedTiles == null;
         tiles = ownsTiles ? new MapTiles(result.seed) : reusedTiles;
@@ -151,16 +151,16 @@ final class BiomeMapCanvas implements AutoCloseable {
     }
 
     void suspend() {
-        displayed = null;
-        dirty = true;
-        session.invalidate();
+        dirty |= session.loading();
+        session.suspend();
         structures.paused(true);
         if (ownsTiles) tiles.close();
     }
+
     void resume() {
         if (displayed != null) {
-        upload(displayed);
-        tiles.prepare(view);
+            tiles.update(displayed);
+            tiles.prepare(view);
         }
     }
     void settings(com.wywf.core.SearchConfig config) {
@@ -180,7 +180,7 @@ final class BiomeMapCanvas implements AutoCloseable {
             structures.requestView(result.seed, view);
         tiles.step(view.sampleStep(resolution));
         tiles.prepare(view);
-        if (dirty && System.nanoTime() >= requestAt) {
+        if (dirty && System.nanoTime() >= requestAt && !view.zooming()) {
             int step = view.sampleStep(resolution);
             int startX = Math.floorDiv((int) Math.floor(view.worldX(0)), step) * step;
             int startZ = Math.floorDiv((int) Math.floor(view.worldZ(0)), step) * step;

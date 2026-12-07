@@ -91,9 +91,9 @@ public final class CubiomesBridge {
             System.load(tempLib.toAbsolutePath().toString());
             lib = Native.load(tempLib.toAbsolutePath().toString(), NativeLib.class);
             available = true;
-            if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] Native library loaded from {}", tempLib);
+            if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] Native library loaded from {}", tempLib);
         } catch (Throwable t) {
-            LOGGER.info("[CubiomesBridge] Not available: {}: {}", t.getClass().getSimpleName(), t.getMessage());
+            LOGGER.debug("[CubiomesBridge] Not available: {}: {}", t.getClass().getSimpleName(), t.getMessage());
             available = false;
         }
     }
@@ -166,21 +166,21 @@ public final class CubiomesBridge {
             } else {
                 sb.append(", container=null");
             }
-            LOGGER.warn(sb.toString());
+            LOGGER.debug(sb.toString());
             Path modsDir = gameDir().resolve("mods");
             if (java.nio.file.Files.isDirectory(modsDir)) {
                 try (java.nio.file.DirectoryStream<Path> ds =
                              java.nio.file.Files.newDirectoryStream(modsDir)) {
                     for (Path p : ds) {
                         if (p.getFileName().toString().toLowerCase().contains("wywf")) {
-                            LOGGER.warn("[CubiomesBridge]   mods entry: {} ({} bytes)", p.getFileName(),
+                            LOGGER.debug("[CubiomesBridge]   mods entry: {} ({} bytes)", p.getFileName(),
                                     java.nio.file.Files.size(p));
                         }
                     }
                 }
             }
         } catch (Throwable t) {
-            LOGGER.warn("[CubiomesBridge] diagnostics themselves failed: {}", t.toString());
+            LOGGER.debug("[CubiomesBridge] diagnostics themselves failed: {}", t.toString());
         }
     }
 
@@ -229,7 +229,7 @@ public final class CubiomesBridge {
                     for (String name : new String[]{libName, "natives/" + libName}) {
                         java.nio.file.Path p = root.resolve(name);
                         if (java.nio.file.Files.exists(p)) {
-                            if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] native found via container root: {}", p);
+                            if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] native found via container root: {}", p);
                             return java.nio.file.Files.readAllBytes(p);
                         }
                     }
@@ -256,7 +256,7 @@ public final class CubiomesBridge {
                         java.util.zip.ZipEntry e = zf.getEntry(libName);
                         if (e == null) e = zf.getEntry("natives/" + libName);
                         if (e != null) {
-                            if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] native pulled straight from {}", jar);
+                            if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] native pulled straight from {}", jar);
                             try (InputStream s = zf.getInputStream(e)) {
                                 return s.readAllBytes();
                             }
@@ -266,7 +266,7 @@ public final class CubiomesBridge {
             } catch (IOException ignored) { }
         }
 
-        dumpDiagnostics(libName);
+        if (LOGGER.isDebugEnabled()) dumpDiagnostics(libName);
         throw new FileNotFoundException(
                 "Native library '" + libName + "' not reachable via classloaders, mod container or mods/*.jar");
     }
@@ -306,7 +306,7 @@ public final class CubiomesBridge {
     private static final ThreadLocal<Pointer> GENERATOR = ThreadLocal.withInitial(() -> {
         if (lib == null) return null;
         Pointer g = lib.wywf_createGenerator(mcSlot(), 0);
-        if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] Created generator mc={} at {}", mcSlot(), g);
+        if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] Created generator mc={} at {}", mcSlot(), g);
         return g;
     });
 

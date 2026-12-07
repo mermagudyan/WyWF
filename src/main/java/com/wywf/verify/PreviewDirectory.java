@@ -18,6 +18,71 @@ public final class PreviewDirectory {
         return child;
     }
 
+    public static Path copyMetadata(Path saves, Path world) throws IOException {
+        return copyWorldData(saves, world, false, () -> false);
+    }
+
+    public static Path copyMap(Path previews, Path world, java.util.function.BooleanSupplier cancelled) throws IOException {
+        Files.createDirectories(previews);
+        return copyWorldData(previews, world, true, cancelled);
+    }
+
+    private static Path copyWorldData(Path parent, Path world, boolean includeRegions,
+                                      java.util.function.BooleanSupplier cancelled) throws IOException {
+        Path copy = create(parent);
+        try {
+            for (String name : java.util.List.of("level.dat", "level.dat_old", "data/minecraft/world_gen_settings.dat")) {
+                checkCopy(cancelled);
+                Path source = world.resolve(name);
+                if (!SavedRegions.regularFile(world, source)) continue;
+                Path destination = copy.resolve(name);
+                Files.createDirectories(destination.getParent());
+                Files.copy(source, destination);
+            }
+            Path packs = world.resolve("datapacks");
+            if (Files.exists(packs, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(packs, LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("Unsupported saved datapack directory");
+                try (var paths = Files.walk(packs)) {
+                    for (var entries = paths.iterator(); entries.hasNext();) {
+                        checkCopy(cancelled);
+                        Path entry = entries.next();
+                        Path target = copy.resolve(world.relativize(entry));
+                        if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(target);
+                        else if (SavedRegions.regularFile(world, entry)) Files.copy(entry, target);
+                        else throw new IOException("Unsupported entry in saved datapacks: " + entry.getFileName());
+                    }
+                }
+            }
+            if (includeRegions) {
+                for (var dimension : com.wywf.core.DimensionSpace.values()) {
+                    checkCopy(cancelled);
+                    Path folder = SavedRegions.readFolder(world, dimension);
+                    if (folder == null || !Files.isDirectory(folder)) continue;
+                    Path target = Files.createDirectories(copy.resolve(world.relativize(folder)));
+                    try (var files = Files.newDirectoryStream(folder)) {
+                        for (Path file : files) {
+                            checkCopy(cancelled);
+                            String name = file.getFileName().toString();
+                            if ((name.endsWith(".mca") || name.endsWith(".mcc")) && SavedRegions.regularFile(world, file))
+                                Files.copy(file, target.resolve(name));
+                        }
+                    }
+                }
+            }
+            checkCopy(cancelled);
+            return copy;
+        } catch (IOException | RuntimeException failure) {
+            try { discard(parent, copy); }
+            catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+    }
+
+    private static void checkCopy(java.util.function.BooleanSupplier cancelled) throws java.io.InterruptedIOException {
+        if (cancelled.getAsBoolean()) throw new java.io.InterruptedIOException("World preview copy cancelled");
+    }
+
     public static boolean hidden(Path path) {
         return path.getFileName().toString().startsWith(PREFIX) && Files.isRegularFile(path.resolve(OWNER))
                 && !Files.exists(path.resolve(ACCEPTED));
