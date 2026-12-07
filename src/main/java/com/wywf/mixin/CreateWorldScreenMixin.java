@@ -56,7 +56,7 @@ public abstract class CreateWorldScreenMixin {
         try {
             seedText = self.getUiState().getSeed();
         } catch (Throwable t) {
-            WYWFClient.LOGGER.info("Failed to read seed text", t);
+            WYWFClient.LOGGER.warn("Failed to read seed text", t);
             return;
         }
         if (seedText == null || seedText.isBlank()) return;

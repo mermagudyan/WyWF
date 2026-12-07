@@ -164,17 +164,27 @@ public final class ReliefBlocks {
         var columns = new ReliefColumns.Builder(debug);
         var trace = ReliefDiagnostics.traceTile(x, z);
         var pos = new BlockPos.MutableBlockPos();
+        // 1.20.1 only marks crystals with fire after an entity tick; sample generated spike tops in previews
+        var spikes = level instanceof net.minecraft.server.level.ServerLevel server
+                && server.getServer() instanceof QuietIntegratedServer
+                && Math.abs(x + 8) <= 64 && Math.abs(z + 8) <= 64
+                ? net.minecraft.world.level.levelgen.feature.SpikeFeature.getSpikesForLevel(server)
+                : java.util.List.<net.minecraft.world.level.levelgen.feature.SpikeFeature.EndSpike>of();
         for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
             int column = dz * 16 + dx, wx = x + dx, wz = z + dz;
-            int y = top.applyAsInt(wx, wz);
+            int crystalY = Integer.MIN_VALUE;
+            for (var spike : spikes) {
+                if (spike.getCenterX() != wx || spike.getCenterZ() != wz) continue;
+                int cap = spike.getHeight();
+                if (block.apply(pos.set(wx, cap, wz)).is(Blocks.BEDROCK)
+                        && block.apply(pos.set(wx, cap - 1, wz)).is(Blocks.OBSIDIAN)) crystalY = cap + 1;
+                break;
+            }
+            int y = Math.max(top.applyAsInt(wx, wz), crystalY);
             int rgb = 0;
-            // vanilla spikes place fire inside the crystal, one block above the bedrock
-            boolean crystal = y - 2 >= bottom && block.apply(pos.set(wx, y, wz)).is(Blocks.FIRE)
-                    && block.apply(pos.set(wx, y - 1, wz)).is(Blocks.BEDROCK)
-                    && block.apply(pos.set(wx, y - 2, wz)).is(Blocks.OBSIDIAN);
             while (y >= bottom) {
                 var state = block.apply(pos.set(wx, y, wz));
-                rgb = crystal ? ReliefTile.END_CRYSTAL : reliefColor(state, level, pos, palette);
+                rgb = y == crystalY ? ReliefTile.END_CRYSTAL : endColor(state, level, pos, block, palette, bottom);
                 if (rgb != 0) break;
                 y--;
             }
@@ -185,13 +195,23 @@ public final class ReliefBlocks {
             for (int by = y; by >= bottom; by--) {
                 var state = block.apply(pos.set(wx, by, wz));
                 int offset = y - by;
-                int value = offset == 0 ? rgb : reliefColor(state, level, pos, palette);
+                int value = offset == 0 ? rgb : by == crystalY ? ReliefTile.END_CRYSTAL
+                        : endColor(state, level, pos, block, palette, bottom);
                 columns.add(offset, value, debug ? debugBlockId(state) : 0);
                 if (traced) ReliefDiagnostics.sample(traceColumn, offset, wx, by, wz, state, sampleReason(state, value));
             }
             columns.endColumn(column, true);
         }
         return new ReliefTile(x, z, colors, heights, null, fog, null, 0, trace, null, columns.build(), null);
+    }
+
+    private static int endColor(BlockState state, BlockGetter level, BlockPos pos,
+                                Function<BlockPos, BlockState> block, Palette palette, int bottom) {
+        // the fire over a spike marks the crystal even when the cage roof is higher
+        if (state.is(Blocks.FIRE) && pos.getY() - 2 >= bottom
+                && block.apply(pos.below()).is(Blocks.BEDROCK)
+                && block.apply(pos.below(2)).is(Blocks.OBSIDIAN)) return ReliefTile.END_CRYSTAL;
+        return reliefColor(state, level, pos, palette);
     }
 
     public static int surfaceColor(BlockState state, BlockGetter level, BlockPos pos, int bottom,

@@ -85,14 +85,13 @@ public final class SearchHistory {
         var results = review.candidates();
         if (results.isEmpty() || key.length() > MAX_KEY_LENGTH) return;
         List<Entry> entries = new ArrayList<>(read());
-        boolean offline = offlineKey(key);
         boolean preserveCoordinates = key.contains("|FTP ");
         var merged = new LinkedHashMap<Object, Seed>();
         for (var result : results) {
             if (result.primaryDescription == null) continue;
             var verification = completed(review.verification(result));
             var seed = new Seed(result.seed, result.centerX, result.centerZ,
-                    offline || verification != null ? result : null, verification);
+                    result, verification);
             merged.putIfAbsent(seed.identity(preserveCoordinates), seed);
         }
         entries.stream().filter(entry -> entry.key.equals(key)).flatMap(entry -> entry.seeds.stream())

@@ -2,22 +2,132 @@
 
 Written in plain language — every change, explained so anyone can understand.
 
+## 2.0.0
+### New
+- **A visual search constructor.** The compass next to the seed field opens a
+  map and a list of conditions. Place biome and structure markers, edit their
+  distance ranges, and lock conditions you want to keep while revising a query.
+  Use a preset to start with a prepared combination and its search center
+- **More ways to express a search.** Combine conditions with `AND`, `OR`, `NOT`
+  and parentheses, ask for exact or minimum and maximum structure counts,
+  and narrow supported targets with structure tags. The syntax and suggestion
+  screens help identify conflicting conditions and edit the request
+- **More abandoned camp variants.** Search for a camp in a specific biome on
+  versions that have camps. For example, look for a cherry grove camp, a
+  dappled forest camp or a snowy taiga camp
+- **Icons for structures.** The constructor and maps show matching icons for
+  villages, witch huts, ruined portals, abandoned camp variants and other
+  structures
+- **Search for items in structure chests.** Use the item picker to select
+  quantities and a container type where available. The game checks whether a
+  single chest contains the requested items. Loot advice flags items or quantities
+  the chosen chest cannot supply
+- **Verify worlds with the local server.** Optional verification checks actual
+  generation before presenting a candidate as confirmed. A verified preview can
+  be opened as the world you play in. The map and results show which evidence
+  comes from generation and which comes from offline estimates
+- **Browse candidate cards.** View candidate maps, open the details, and copy the
+  seed or search-center coordinates. `Search more` adds candidates to the list.
+  `Verify on server` checks the collected candidates on every page. The layout
+  is shared by offline and server-verified results
+  Selected confirmed worlds have an animated border in the palette for the
+  running Minecraft version
+- **Reuse searches from history.** For the same query and world settings, reopen
+  saved offline candidates with their positions and biome distances, or recheck
+  saved server-mode seeds against the current world generation
+- **Explore maps before creating the world.** Zoom and pan through General,
+  Biomes, Top view and Terrain views. Switch between supported dimensions, show
+  structure layers and biome borders, inspect a cave-biome slice, or color the
+  terrain by temperature, water, steepness or coverage of the query conditions.
+  Generated top blocks are shown where terrain is available
+- **Inspect local terrain in 3D.** Open the relief view from the map and rotate,
+  pan or zoom around the area. Underground shadows and underwater fog hide the
+  edges of the terrain cut. The End view can also use GPU rendering when the
+  option is enabled. Biome color variations are stable for the same seed,
+  and nearby water colors blend across biome boundaries
+- **Open maps for worlds you already have.** The world list can open saved WyWF
+  maps with the original search details. The in-world map marks your position
+  and can show visited chunks, matching structures and recorded discoveries
+- **New menu controls.** Target editors and context menus share layered controls.
+  Dropdowns reveal text and icons inside their borders as they open, and can
+  open upward when there is more room there. DIY Lib supplies the shared controls,
+  vanilla-style buttons and keyboard navigation
+- **Ice Caves on Minecraft 26.4.** Find them through seed search, pick them in
+  the constructor, or view them on the underground biome map
+
+### Changed
+- **Minecraft-specific builds.** For WyWF to work, you need the DIY Lib
+  build for the same Minecraft version
+- **Search filters do less expensive work.** If a candidate already fails a
+  structure condition, the search can skip the biome samples. Fast placement
+  checks narrow the pool before deeper offline validation and optional local
+  server generation
+- **Choose a seed before creating the world.** A completed search opens the
+  results screen instead of going straight to world creation. You pick the seed
+  and confirm before creating an unchecked world with server verification off
+- **The progress screen shows each stage.** The new layout displays the query
+  as WyWF understood it, the scan rate and active threads, and how many seeds
+  remain to be verified. If the search hits a limit, you can review found seeds,
+  revise the query or keep searching
+- **Settings are grouped inside the constructor.** Related options have gold
+  headings and ordinary labels are easier to read. Sliders expose their current
+  value and show clearly when another setting locks them
+- **“Did you mean?” and related dialogs use the same style.** Text wraps in a
+  textured panel with an animated accent and standard Minecraft buttons. The suggested
+  words are highlighted so you can see what would change before applying them
+
+### Fixed
+- **Nearby abandoned camps are found correctly.** `abandoned camp near me`
+  checks the nearby placements against the search center and reports the
+  nearest matching camp within range [(#1)](https://github.com/mermagudyan/WyWF/issues/1)
+- **Cave-biome distance ranges are respected.** A search for lush caves
+  between two distances now checks that interval during both the first search
+  and the deeper check, so a nearby patch outside the requested range cannot
+  stand in for a match
+- **Closing a search stops that run.** Leaving the progress screen cancels the
+  work. A result that finishes after cancellation can no longer change the
+  current screen or mix into the next search
+
 ## 1.4.1
 
+Two jars, one native library. `1.4.1+26.x` is for Minecraft 26.1–26.2
+(`>=26.1 <26.3`) and `1.4.1+26.3` is for Minecraft 26.3 and later
+(`>=26.3`) — the loader enforces the split, so a jar simply refuses
+to start on the wrong game. The cubiomes DLL inside both jars is
+byte-identical: one library carries the generation for every 26.x
+slot, and the slot follows the running game (26.1 vs 26.2 vs 26.3),
+so a newer slot never invents content the game does not have yet.
+(The 1.21.x line ships separately at version 1.4.1.)
+
 ### New
+- **26.3 content is searchable.** `dappled forest` /
+  `пятнистый лес` and `abandoned camp` / `заброшенный лагерь`
+  work on 26.3, including in the speed-up mode. On older versions
+  these words are skipped with a log note instead of breaking
+  the search.
 - **Nether fossils can be found.** `nether fossil` /
   `незер-ископаемое` is now a searchable structure, including in the
   speed-up mode.
-- **Sulfur caves use the speed-up mode.** Where the game version has
-  them, `near sulfur caves` now runs through the fast native library
-  instead of the slow fallback path.
+- **Sulfur caves use the speed-up mode.** `near sulfur caves` now runs
+  through the fast native library instead of the slow fallback path —
+  before, these searches never touched it.
 
 ### Changed
-- **Correct world generation per game version.** The built-in speed-up
-  library is rebuilt from the current cubiomes fork, and the version
-  slot now follows the running game (1.21.1 → 1.21.3 → 1.21.4 → 1.21.5
-  → 1.21.11), so each version computes its own generation. Content a
-  version does not have simply never matches — no special cases needed.
+- **Correct world generation for 26.x.** The built-in speed-up library
+  is rebuilt from the current cubiomes fork, so it computes actual
+  26.x generation instead of 1.21-era math. In practice this means
+  sulfur caves and pale-garden placement now match the game. A
+  300-seed audit against the old library showed zero unexplained
+  differences — every change is new 26.x content.
+- **26.3 port of the Java samplers.** Mojang refactored the density
+  API in 26.3, so the reusable climate and terrain samplers are
+  rewritten on the vanilla per-seed calls; the hand-mirrored
+  internals are deleted and the access widener is empty. Parity
+  tests prove bit-identical climate sampling and exact heights.
+- **Quiet logs, opt-in debug.** Normal play logs almost nothing now:
+  the per-search chatter (query echo, worker lifecycle, progress,
+  deep-verify verdicts) prints only with `-Dwywf.debug=true`.
+  Genuine failures still log loudly, with details.
 - **Spawn-centered search is ~4× faster.** Each seed costs about 5ms
   instead of 22ms: a cheap spawn estimate goes first, the last-resort
   land hunt samples one biome grid instead of up to 512 individual
@@ -38,35 +148,39 @@ Written in plain language — every change, explained so anyone can understand.
   matches and hid SPAWN ones, which confused more than it helped.
   Existing BOTH settings automatically become ORIGIN. Per-term search
   centers arrive in 2.0.0.
-- **Credits.** Fast native math is cubiomes by
-  [Cubitect](https://github.com/Cubitect/cubiomes), via the active
-  fork by [xpple](https://github.com/xpple/cubiomes). The library
-  ships inside the mod — nothing is ever downloaded at runtime.
 
 ### Fixed
 - Searches for flower forests, windswept forests, trail ruins, trial
-  chambers, mineshafts, warm/lukewarm/cold oceans and other previously
-  unmapped biomes used the wrong internal numbers, so they silently
-  never matched (or matched the wrong place) when the speed-up mode
-  was active. All resolve correctly now.
+  chambers, mineshafts, warm/lukewarm/cold/frozen oceans, snowy
+  beaches and stony shores used the wrong internal numbers, so they
+  silently never matched (or matched the wrong place) when the
+  speed-up mode was active. All resolve correctly now.
 - A forbidden-structure check in the final verification was stricter
   than the main search and could reject good candidates.
 - **Placements no longer veto each other.** When one placement of a
   structure fails its biome check, the remaining placements are still
   tried — before, a single failing placement could throw away a good
   seed.
-- **No more phantom structures near sulfur caves (26.2).** The native
+- **No more phantom structures near sulfur caves.** On 26.2 the native
   library reports witch huts and buried treasures that do not exist in
   the game when sulfur reaches the surface (upstream issue). Such
   candidates are now vetoed when sulfur is their surface biome;
-  underground structures and deep sulfur are unaffected. On 1.21.x
-  sulfur does not exist, so the veto rests — the same code and
-  regression corpus apply to both versions.
-- The native version slot now follows the running game: one library
-  carries every version, and a newer slot than the game would invent
-  content that does not exist yet.
+  underground structures and deep sulfur are unaffected. Regression
+  seeds included.
+- The native version slot now follows the running game (26.1 vs 26.2
+  vs 26.3): one library carries every version, and a newer slot than
+  the game would invent content that does not exist yet.
+
+### Credits
+- Fast native math is cubiomes by
+  [Cubitect](https://github.com/Cubitect/cubiomes), via the active
+  fork by [xpple](https://github.com/xpple/cubiomes). The library
+  ships inside the mod — nothing is ever downloaded at runtime.
+  Build sources, the build script and SHA-256 hashes are published
+  with each release for verification.
 
 ## 1.4.0
+
 
 ### New
 - **Much faster searches.** The mod now uses a built-in speed-up library
@@ -123,7 +237,6 @@ Written in plain language — every change, explained so anyone can understand.
   them at once.
 - The speed-up library's helper objects are properly released after
   each search instead of leaking memory.
-
 ## 1.3.0
 
 ### New

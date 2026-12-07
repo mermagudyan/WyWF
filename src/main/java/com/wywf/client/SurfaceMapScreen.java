@@ -43,6 +43,7 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
 
     private final WorldMapSource session;
     private java.nio.file.Path worldDirectory;
+    private boolean savedWorkSuspended;
     private final java.util.Set<String> seenMapObjects=new java.util.HashSet<>();
     private final java.util.Set<String> scannedFeaturePages=new java.util.LinkedHashSet<>();
     private java.util.concurrent.CompletableFuture<java.util.List<MapFeature>> featureWork;
@@ -53,7 +54,7 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
     private FitPreview.Result fitDisplayed;
     private final SurfaceTiles exactTiles=new SurfaceTiles();
     private boolean autoSurface = true, caveBiomes;
-    private long stableSince;
+    private long stableSince, nextSurfaceAt;
     private double lastX=Double.NaN,lastZ,lastScale;
     private final MapViewport view;
     private BiomeMapCanvas overview;
@@ -84,9 +85,8 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
                 s == null ? session.result().centerZ : s.z() + s.size() / 2.0, s == null ? 2 : 1);
     }
 
-    public SurfaceMapScreen(Screen parent,WorldMapSource source,java.nio.file.Path directory){
-        this(parent,new SavedMapPreview(source,directory));
-        worldDirectory = directory;
+    public SurfaceMapScreen(Screen parent, SavedWorldMaps.Opened source, java.nio.file.Path original, java.nio.file.Path directory) {
+        this(parent, new SavedMapPreview(source, original, directory));
     }
     private int mapCenterCoordinate(int overworld) {
         return dimension == DimensionSpace.END ? 0 : dimension.coordinate(overworld);
@@ -98,7 +98,8 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
     }
 
     @Override protected void init() {
-        if (worldDirectory != null) structures.worldPreferences(worldDirectory);
+        if (session instanceof SavedMapPreview saved) structures.worldPreferences(saved.originalDirectory(), saved.localMetadata());
+        else if (worldDirectory != null) structures.worldPreferences(worldDirectory);
         context = null;
         var manager = LegacyGui.tabManager(this::addRenderableWidget, this::removeWidget, selected -> {
             View next = ((MapTab)selected).view();
@@ -115,7 +116,6 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
         tabs.add(new MapTab(View.BIOMES, MapTexts.label("layer_biomes")));
         tabs.add(new MapTab(View.SURFACE, MapTexts.label("layer_surface")));
         if (dimension == DimensionSpace.OVERWORLD) {
-
             tabs.add(new MapTab(View.TERRAIN, MapTexts.label("live_terrain")));
         }
         var chosen = tabs.stream().filter(candidate -> candidate.view() == tab).findFirst().orElseThrow();
@@ -147,7 +147,8 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
                 button.setMessage(autoSurfaceLabel());
             }).bounds((width - w) / 2, footer - 24, w, 20).build()).active = session.surfaceExpandable();
         }
-        if (tab == View.BIOMES && dimension == DimensionSpace.OVERWORLD) {
+        if (tab == View.BIOMES && dimension == DimensionSpace.OVERWORLD
+                && !(session instanceof SavedMapPreview saved && saved.savedOnly())) {
             int w = Math.min(148, width - 24);
             addRenderableWidget(DiyVanillaButton.builder(biomeViewLabel(), button -> {
                 caveBiomes = !caveBiomes;
@@ -192,7 +193,7 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
                 z = result.spawnZ();
             }
             openRelief(x, z);
-        }).bounds(center - gap / 2, upperRow, w, 20).build()).active = session.surfaceExpandable() || session.surface() != null;
+        }).bounds(center - gap / 2, upperRow, w, 20).build()).active = session.saved() || session.surfaceExpandable() || session.surface() != null;
         addRenderableWidget(DiyVanillaButton.builder(MapTexts.label("dimension_" + dimension.name().toLowerCase(java.util.Locale.ROOT)), b -> {
             dimension = com.wywf.core.DimensionSpace.values()[(dimension.ordinal() + 1) % 3];
             overview.dimension(dimension);
@@ -210,6 +211,10 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
 
     private boolean drawsSurfaceImage() {
         return layer == SurfaceColors.Layer.HEIGHT || layer == SurfaceColors.Layer.CLIMATE && localContrast;
+    }
+
+    private SurfaceColors.Layer savedLayer() {
+        return tab == View.GENERAL ? SurfaceColors.Layer.SURFACE : layer;
     }
 
     private boolean showTopBlocks() {
@@ -274,42 +279,51 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
         overview.layer(layer);
         overview.temperature(layer == SurfaceColors.Layer.TEMPERATURE);
         overview.water(layer == SurfaceColors.Layer.WATER);
-        boolean topView = showTopBlocks();
+        boolean savedOnly = session instanceof SavedMapPreview source && source.savedOnly();
+        boolean topView = showTopBlocks() || savedOnly;
         boolean exactBiomes = showExactBiomes();
         var saved = session instanceof SavedMapPreview savedWorld ? savedWorld : null;
         var surfaceCache = saved == null ? session.surfaceCache(dimension) : saved.atlas().surfaces(dimension);
         if (saved != null && (topView || exactBiomes)) saved.requestAtlas(dimension, view);
         overview.recordedBiomes(dimension == DimensionSpace.NETHER ? null : surfaceCache);
-        overview.tick();
+        if (savedOnly) {
+            view.advance();
+            if (!savedWorkSuspended) {
+                overview.suspend();
+                structures.close();
+                savedWorkSuspended = true;
+            }
+        } else overview.tick();
         boolean canLoadSurface = saved == null && topView
                 && surfaceCache != null && session.surfaceExpandable()
                 && !session.cancelled()
                 && session.summary().terminal() && !session.surfaceBusy();
 
+        long now = System.currentTimeMillis();
         if(lastX!=view.x()||lastZ!=view.z()||lastScale!=view.scale()){
             lastX=view.x();
             lastZ=view.z();
             lastScale=view.scale();
-            stableSince=System.currentTimeMillis();
+            stableSince = now;
         }
         if (topView) {
             if (saved == null) exactTiles.update(session, dimension, view, layer, grid, mapWidth, mapHeight);
-            else exactTiles.update(surfaceCache, session, view, layer, grid, mapWidth, mapHeight);
+            else exactTiles.update(surfaceCache, session, view, savedOnly ? savedLayer() : layer, grid, mapWidth, mapHeight);
         }
         if (topView) {
-            if(autoSurface&&canLoadSurface && view.scale() <= MAX_TOP_BLOCKS_SCALE && System.currentTimeMillis()-stableSince>400){
+            if(autoSurface&&canLoadSurface && view.scale() <= MAX_TOP_BLOCKS_SCALE && now - stableSince > 400 && now >= nextSurfaceAt){
                 var cache = surfaceCache;
                 var window=SurfaceWindow.around(view,1024);
                 if(cache != null)cache.protect(window);
                 int[] missing = cache == null?null:window.missing(cache,view.x(),view.z());
                 if(missing!=null){
-                    stableSince=System.currentTimeMillis();
+                    nextSurfaceAt = now + 400;
                     session.requestSurface(dimension, missing[0], missing[1]);
                 }
             }
         }
 
-        if (dimension != DimensionSpace.NETHER && System.currentTimeMillis() - stableSince > 400
+        if (dimension != DimensionSpace.NETHER && now - stableSince > 400
                 && (featureWork == null || featureWork.isDone())) {
             var selected = structures.enabled.stream().filter(MapFeature.GENERATED::contains)
                     .filter(id -> DimensionSpace.of(id) == dimension).collect(java.util.stream.Collectors.toSet());
@@ -528,15 +542,17 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
     @Override protected void drawForeground(GuiGraphics g, int mx, int my, float tick) {
         MenuBands.draw(g, width, height, header, footer);
         LegacyGui.tile(g, Screen.BACKGROUND_LOCATION, 0, 0, width, header);
-        String caption = MapTexts.text("surface_seed", session.result().seed);
+        String caption = session instanceof SavedMapPreview saved && saved.savedOnly()
+                ? MapTexts.text(saved.compatibilityLabel()) : MapTexts.text("surface_seed", session.result().seed);
         if (tab == View.GENERAL) {
             String hint = caption + " · " + MapTexts.text("relief_context_help");
             g.drawCenteredString(font, font.plainSubstrByWidth(hint, mapWidth), width / 2, statusY, 0xFFFFFFFF);
         }
         g.fill(left, top, left + mapWidth, top + mapHeight, 0xFF26343D);
-        boolean topBlocks = showTopBlocks();
+        boolean savedOnly = session instanceof SavedMapPreview source && source.savedOnly();
+        boolean topBlocks = showTopBlocks() || savedOnly;
         boolean overviewOnly = layer == SurfaceColors.Layer.SURFACE && dimension == DimensionSpace.OVERWORLD && !topBlocks;
-        if (overview != null) overview.drawBase(g, overviewOnly);
+        if (overview != null && !savedOnly) overview.drawBase(g, overviewOnly);
         boolean exactBiomes = showExactBiomes();
         if(layer==SurfaceColors.Layer.MATCH&&fitDisplayed!=null){
             var m=fitDisplayed.map();
@@ -567,7 +583,7 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
             int x = left + (int) Math.floor(view.pixelX(s.x())), z = top + (int) Math.floor(view.pixelZ(s.z()));
             int right = left + (int) Math.ceil(view.pixelX(s.x() + s.size()));
             int bottom = top + (int) Math.ceil(view.pixelZ(s.z() + s.size()));
-            if (layer == SurfaceColors.Layer.SURFACE) exactTiles.draw(g, view, left, top);
+            if (layer == SurfaceColors.Layer.SURFACE || savedOnly) exactTiles.draw(g, view, left, top);
             else if (drawsSurfaceImage()) image.draw(g, x, z, right - x, bottom - z);
             if(grid&&layer==SurfaceColors.Layer.SURFACE&&view.scale()<=1.0/6){
                 for(int wx=(int)Math.floor(view.worldX(0));wx<=view.worldX(mapWidth);wx++){
@@ -630,7 +646,7 @@ public final class SurfaceMapScreen extends DiyLegacyScreen {
                             ? MapTexts.text("surface_end_estimated") : overview.status(),
                     12, statusY + 11, 0xFFBBD0D8);
         }
-        overview.drawSlimeChunks(g);
+        if (!savedOnly) overview.drawSlimeChunks(g);
         String label = dimension == com.wywf.core.DimensionSpace.OVERWORLD ? centerLabel() : null;
         overview.drawMarkers(g, label);
         if (label != null) overview.drawCross(g, label);

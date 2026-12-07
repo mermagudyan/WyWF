@@ -88,7 +88,7 @@ final class CandidateCard extends AbstractWidget {
     }
 
     private String statusText() {
-        return ready ? MapTexts.text("candidate_ready") : CandidateVerificationScreen.statusText(verification);
+        return hasVerifiedStatus() ? MapTexts.text("candidate_ready") : CandidateVerificationScreen.statusText(verification);
     }
 
     private void updateText() {

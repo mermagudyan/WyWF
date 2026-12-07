@@ -177,8 +177,8 @@ final class FinalSearchTask {
         OnlineSearchBenchmark.verified(owner, current.result.seed, result, System.nanoTime() - attemptStarted, current);
         if (WyWFDebug.ENABLED) {
             var log = org.slf4j.LoggerFactory.getLogger("wywf-search");
-            log.info("[vanilla-final] seed {} -> {} ({})", current.result.seed, result.status(), result.note());
-            result.evidence().forEach(line -> log.info("[vanilla-final] {}", line));
+            log.debug("[vanilla-final] seed {} -> {} ({})", current.result.seed, result.status(), result.note());
+            result.evidence().forEach(line -> log.debug("[vanilla-final] {}", line));
         }
         if(result.status()==VerificationSummary
                 .Status.PASS||result.status()==VerificationSummary

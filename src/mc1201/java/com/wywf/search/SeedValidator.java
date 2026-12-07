@@ -341,7 +341,7 @@ public final class SeedValidator {
                             nativeSpawn == null ? "" : nativeSpawn[1]);
                 }
             } catch (Throwable t) {
-                if (WyWFDebug.ENABLED) LOGGER.warn("[findApproxSpawnPos] CubiomesBridge.estimateSpawn() failed: {}", t.getMessage());
+                if (WyWFDebug.ENABLED) LOGGER.debug("[findApproxSpawnPos] CubiomesBridge.estimateSpawn() failed: {}", t.getMessage());
                 if (SPAWN_LOG_COUNTER.get() < 30) {
                     SPAWN_LOG_COUNTER.incrementAndGet();
                 }
@@ -363,7 +363,7 @@ public final class SeedValidator {
             try {
                 pos = ctx.sampler().findSpawnPosition();
             } catch (Throwable t) {
-                if (WyWFDebug.ENABLED) LOGGER.warn("[findApproxSpawnPos] MC sampler failed: {}", t.getMessage());
+                if (WyWFDebug.ENABLED) LOGGER.debug("[findApproxSpawnPos] MC sampler failed: {}", t.getMessage());
             }
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[findApproxSpawnPos] MC sampler findSpawnPosition() → {}", pos == null ? "null" : "(" + pos.getX() + "," + pos.getZ() + ")");
@@ -376,7 +376,7 @@ public final class SeedValidator {
                 // All finders failed — vanilla itself falls back to (8,8)
                 int n = SPAWN_FALLBACK_WARN.getAndIncrement();
                 String msg = "[findApproxSpawnPos] no spawn found for seed {} — vanilla also spawns at (8,8) here";
-                if (WyWFDebug.ENABLED) LOGGER.warn(msg, ctx.seed);
+                if (WyWFDebug.ENABLED) LOGGER.debug(msg, ctx.seed);
                 SPAWN_HARD_FALLBACK.incrementAndGet();
                 cx = 8;
                 cz = 8;

@@ -110,13 +110,13 @@ public final class SearchWorker implements Runnable {
         SearchConfig.SearchCenter center = config.searchCenter();
 
         if (config.linearBiomeSearch() && center == SearchConfig.SearchCenter.ORIGIN && isBiomeOnlyQuery()) {
-            if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] start: threads={}, center={}, linear (biome-only, opt-in)",
+            if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] start: threads={}, center={}, linear (biome-only, opt-in)",
                     threadIndex, threadCount, center);
             runLinear(accurateRings, center);
             return;
         }
 
-        if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] start: threads={}, center={}, 48/16 split",
+        if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] start: threads={}, center={}, 48/16 split",
                 threadIndex, threadCount, center);
         if (stream != null) {
             try {
@@ -262,7 +262,7 @@ public final class SearchWorker implements Runnable {
         for (long i = threadIndex; i < SIZE48; i += step) {
             long a = (i + offset) % SIZE48;
             if (!running.get()||stream!=null&&!stream.awaitWorker(threadIndex,()->!running.get())) {
-                if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] stopped (checked {} seeds locally)", threadIndex, localChecked);
+                if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] stopped (checked {} seeds locally)", threadIndex, localChecked);
                 return;
             }
 
@@ -290,7 +290,7 @@ public final class SearchWorker implements Runnable {
 
             for (int h = 0; h < SIZE16; h++) {
                 if (!running.get()||stream!=null&&!stream.awaitWorker(threadIndex,()->!running.get())) {
-                    if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] stopped (checked {} seeds locally)", threadIndex, localChecked);
+                    if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] stopped (checked {} seeds locally)", threadIndex, localChecked);
                     return;
                 }
 
@@ -334,7 +334,7 @@ public final class SearchWorker implements Runnable {
             }
         }
 
-        if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] 48-bit range exhausted (checked {} locally), exiting", threadIndex, localChecked);
+        if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] 48-bit range exhausted (checked {} locally), exiting", threadIndex, localChecked);
     }
 
     private void runLinear(boolean accurateRings, SearchConfig.SearchCenter center) {
@@ -346,14 +346,14 @@ public final class SearchWorker implements Runnable {
         long localChecked = 0;
 
         if (step <= 0) {
-            if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] no {} direction available, exiting", threadIndex, positive ? "positive" : "negative");
+            if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] no {} direction available, exiting", threadIndex, positive ? "positive" : "negative");
             return;
         }
 
         long inner = rank;
         for (;;) {
             if (!running.get()||stream!=null&&!stream.awaitWorker(threadIndex,()->!running.get())) {
-                if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] stopped (checked {} seeds locally)", threadIndex, localChecked);
+                if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] stopped (checked {} seeds locally)", threadIndex, localChecked);
                 return;
             }
 
@@ -374,7 +374,7 @@ public final class SearchWorker implements Runnable {
                         progress.onSeedDiscarded();
                         long next0 = inner + step;
                         if (next0 < inner) {
-                            if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] {} seed range exhausted (checked {} locally), exiting",
+                            if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] {} seed range exhausted (checked {} locally), exiting",
                                     threadIndex, positive ? "positive" : "negative", localChecked);
                             return;
                         }
@@ -398,7 +398,7 @@ public final class SearchWorker implements Runnable {
 
             long next = inner + step;
             if (next < inner) {
-                if (WyWFDebug.ENABLED) LOGGER.info("[thread {}] {} seed range exhausted (checked {} locally), exiting",
+                if (WyWFDebug.ENABLED) LOGGER.debug("[thread {}] {} seed range exhausted (checked {} locally), exiting",
                         threadIndex, positive ? "positive" : "negative", localChecked);
                 return;
             }
@@ -638,7 +638,7 @@ public final class SearchWorker implements Runnable {
             for (var entry : r.biomeDistances.entrySet()) {
                 sb.append(", ").append(entry.getKey()).append(" ~").append(entry.getValue()).append(" blocks");
             }
-            LOGGER.info("{}", sb);
+            LOGGER.debug("{}", sb);
         }
         if (stream != null) {
             stream.put(r, () -> !running.get(), preferred);

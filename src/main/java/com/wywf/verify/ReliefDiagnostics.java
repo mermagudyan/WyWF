@@ -44,7 +44,7 @@ public final class ReliefDiagnostics {
         String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
         if (column != null) column[offset] = id;
         if (reason != null && !state.isAir())
-            WYWFClient.LOGGER.info("[Relief sample] xyz=({},{},{}) block={} reason={}", x, y, z, id, reason);
+            WYWFClient.LOGGER.debug("[Relief sample] xyz=({},{},{}) block={} reason={}", x, y, z, id, reason);
     }
 
     public static void face(ReliefTile tile, int column, int y, String face, String reason,
@@ -53,7 +53,7 @@ public final class ReliefDiagnostics {
         int x = tile.x() + (column & 15), z = tile.z() + (column >> 4);
         String block = tile.tracedBlock(column, y);
         String adjacent = neighbor == null ? "unavailable" : neighbor.tracedBlock(adjacentColumn, y);
-        WYWFClient.LOGGER.info("[Relief mesh] xyz=({},{},{}) block={} face={} reason={} neighbor={}",
+        WYWFClient.LOGGER.debug("[Relief mesh] xyz=({},{},{}) block={} face={} reason={} neighbor={}",
                 x, y, z, block, face, reason, adjacent);
     }
 }

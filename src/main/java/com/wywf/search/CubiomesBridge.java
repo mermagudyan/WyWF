@@ -109,9 +109,9 @@ public final class CubiomesBridge {
                 throw incompatible;
             }
             available = true;
-            if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] Native library loaded from {}", tempLib);
+            if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] Native library loaded from {}", tempLib);
         } catch (Throwable t) {
-            LOGGER.info("[CubiomesBridge] Not available: {}: {}", t.getClass().getSimpleName(), t.getMessage());
+            LOGGER.debug("[CubiomesBridge] Not available: {}: {}", t.getClass().getSimpleName(), t.getMessage());
             available = false;
         }
     }
@@ -213,7 +213,7 @@ public final class CubiomesBridge {
     private static final ThreadLocal<Pointer> GENERATOR = ThreadLocal.withInitial(() -> {
         if (lib == null) return null;
         Pointer g = lib.wywf_createGenerator(mcSlot(), 0);
-        if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] Created generator mc={} at {}", mcSlot(), g);
+        if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] Created generator mc={} at {}", mcSlot(), g);
         return g;
     });
 

@@ -18,6 +18,8 @@ public interface WorldMapSource {
         return dimension == DimensionSpace.OVERWORLD ? surfaceCache() : null;
     }
     default void prepareRelief() {}
+    default void restartRelief() {}
+    default void releaseReliefChunks(DimensionSpace dimension) {}
     default void pauseSurface(){}
     List<VerifiedAnchor> anchors();
     default List<VerifiedAnchor> mapAnchors(){return anchors();}
@@ -42,6 +44,7 @@ public interface WorldMapSource {
     default boolean parked() { return true; }
     default boolean surfaceBusy() { return false; }
     default boolean cancelled() { return false; }
+    default boolean allowsMissingReliefChunks() { return false; }
     default boolean saved() { return false; }
     default boolean surfaceExpandable(){return !saved();}
     default void requestSurface(int x, int z) {}
