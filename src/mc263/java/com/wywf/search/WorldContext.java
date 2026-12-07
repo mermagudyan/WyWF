@@ -117,6 +117,16 @@ public final class WorldContext {
                     net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, bounds, randomState());
             return firstFree == terrainMinY ? Integer.MIN_VALUE : firstFree - 1;
         }
+        var floor = net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG;
+        var solid = noiseSettings.defaultBlock();
+        var fluid = noiseSettings.defaultFluid();
+        if (floor.isOpaque().test(solid) && solid.getFluidState().isEmpty() && !floor.isOpaque().test(fluid)
+                && (fluid.isAir() || !fluid.getFluidState().isEmpty())) {
+            // vanilla's ocean floor predicate can stop at the first solid block
+            int firstFree = mapGenerator.getBaseHeight(x, z,
+                    floor, bounds, randomState());
+            return Math.max(terrainMinY, firstFree - 1);
+        }
         var column = mapGenerator.getBaseColumn(x, z, bounds, randomState());
         for (int y = terrainMaxY - 1; y >= terrainMinY; y--) {
             var state = column.getBlock(y);

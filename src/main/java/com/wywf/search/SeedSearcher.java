@@ -132,7 +132,7 @@ public final class SeedSearcher {
         ParsedQuery query = config.serverVerification() ? available.estimate() : available;
 
         if (query.isEmpty()) {
-            if (WyWFDebug.ENABLED) LOGGER.info("No searchable terms in query \"{}\" — nothing to search, aborting", rawQuery.raw());
+            if (WyWFDebug.ENABLED) LOGGER.debug("No searchable terms in query \"{}\" — nothing to search, aborting", rawQuery.raw());
             String reason = rawQuery.ignoredWords().isEmpty()
                     ? "query is empty — no recognized keywords"
                     : "all keywords not available in this game version: " + String.join(", ", rawQuery.ignoredWords());
@@ -152,8 +152,8 @@ public final class SeedSearcher {
         SearchWorker.resetGateStats();
 
         if (WyWFDebug.ENABLED) {
-            LOGGER.info("===== Starting seed search =====");
-            LOGGER.info("Native mode: {}", searchCfg.nativeMode());
+            LOGGER.debug("===== Starting seed search =====");
+            LOGGER.debug("Native mode: {}", searchCfg.nativeMode());
         }
         CubiomesBridge.setMode(searchCfg.nativeMode());
         // Fail FAST and clearly when NATIVE was demanded but the accelerator
@@ -171,7 +171,7 @@ public final class SeedSearcher {
             } else {
                 reason = null;
             }
-            if (reason != null && WyWFDebug.ENABLED) LOGGER.warn("[SeedSearcher] {}", reason);
+            if (reason != null && WyWFDebug.ENABLED) LOGGER.debug("[SeedSearcher] {}", reason);
             if (abort) {
                 // NATIVE demanded but unavailable: fail fast instead of
                 // discarding every seed with deep exceptions.
@@ -184,15 +184,15 @@ public final class SeedSearcher {
             }
         }
         if (WyWFDebug.ENABLED) {
-            LOGGER.info("Query: \"{}\"", query.raw());
-            LOGGER.info("Terms: {}", query.terms().isEmpty() ? "(none)" : query.terms());
-            LOGGER.info("Looking for structures: {}", query.structures().isEmpty() ? "(none)" : query.structures());
-            LOGGER.info("Looking for biomes: {}",     query.biomes().isEmpty()     ? "(none)" : query.biomes());
-            LOGGER.info("Looking for objects: {}",   query.objects().isEmpty()    ? "(none)" : query.objects());
+            LOGGER.debug("Query: \"{}\"", query.raw());
+            LOGGER.debug("Terms: {}", query.terms().isEmpty() ? "(none)" : query.terms());
+            LOGGER.debug("Looking for structures: {}", query.structures().isEmpty() ? "(none)" : query.structures());
+            LOGGER.debug("Looking for biomes: {}",     query.biomes().isEmpty()     ? "(none)" : query.biomes());
+            LOGGER.debug("Looking for objects: {}",   query.objects().isEmpty()    ? "(none)" : query.objects());
             if (!query.ignoredWords().isEmpty()) {
-                LOGGER.info("Ignored words (not recognized as biome/structure/block): {}", query.ignoredWords());
+                LOGGER.debug("Ignored words (not recognized as biome/structure/block): {}", query.ignoredWords());
             }
-            LOGGER.info("Threads: {}, structure radius: {} chunks, biome radius: {} chunks (step {}), limit: {}",
+            LOGGER.debug("Threads: {}, structure radius: {} chunks, biome radius: {} chunks (step {}), limit: {}",
                     threadCount, searchCfg.searchRadiusChunks(), searchCfg.biomeCheckRadiusChunks(),
                     searchCfg.biomeSampleStepChunks(),
                     searchCfg.infiniteSeeds() ? "unlimited" : searchCfg.maxSeedsToCheck() + " seeds");
@@ -262,7 +262,7 @@ public final class SeedSearcher {
                 long dDiscarded = s.discardedSeeds() - lastDiscarded;
                 double checkedPerSec = dChecked * 1000.0 / Math.max(1, now - lastTime);
                 double discardedPerSec = dDiscarded * 1000.0 / Math.max(1, now - lastTime);
-                if (WyWFDebug.ENABLED) LOGGER.info("[progress] checked {} (~{}/sec), discarded {} (~{}/sec), candidates {}, elapsed {} ms; {} {}",
+                if (WyWFDebug.ENABLED) LOGGER.debug("[progress] checked {} (~{}/sec), discarded {} (~{}/sec), candidates {}, elapsed {} ms; {} {}",
                         s.checkedSeeds(), Math.round(checkedPerSec),
                         s.discardedSeeds(), Math.round(discardedPerSec),
                         candidates.size(), s.elapsedMs(),
@@ -270,23 +270,23 @@ public final class SeedSearcher {
                 lastDiscarded = s.discardedSeeds();
                 int target = searchCfg.effectiveCandidateTarget(s.elapsedMs());
                 if (target < lastTarget) {
-                    if (WyWFDebug.ENABLED) LOGGER.info("[progress] query is slow — collected {} of {} candidates, ramping target down to {}",
+                    if (WyWFDebug.ENABLED) LOGGER.debug("[progress] query is slow — collected {} of {} candidates, ramping target down to {}",
                             candidates.size(), searchCfg.candidatesToCollect(), target);
                     lastTarget = target;
                 }
                 if (requestStream==null && !candidates.isEmpty() && candidates.size() >= target) {
                     current.stopReason = "collected " + candidates.size() + " candidate(s) (target " + target + ")";
-                    if (WyWFDebug.ENABLED) LOGGER.warn("[SeedSearcher] Stopping: {}", current.stopReason);
+                    if (WyWFDebug.ENABLED) LOGGER.debug("[SeedSearcher] Stopping: {}", current.stopReason);
                     requestRunning.set(false);
                 }
                 if (timeLimitMs > 0 && (now - searchStartTime) >= timeLimitMs) {
                     current.stopReason = "time limit reached (" + searchCfg.timeLimitMinutes() + " min)";
-                    if (WyWFDebug.ENABLED) LOGGER.warn("[SeedSearcher] Stopping: {}", current.stopReason);
+                    if (WyWFDebug.ENABLED) LOGGER.debug("[SeedSearcher] Stopping: {}", current.stopReason);
                     requestRunning.set(false);
                 }
                 if (s.checkedSeeds() >= maxSeeds) {
                     current.stopReason = "seed limit reached (" + formatNumber(maxSeeds) + " seeds)";
-                    if (WyWFDebug.ENABLED) LOGGER.warn("[SeedSearcher] Stopping: {}", current.stopReason);
+                    if (WyWFDebug.ENABLED) LOGGER.debug("[SeedSearcher] Stopping: {}", current.stopReason);
                     requestRunning.set(false);
                 }
                 lastChecked = s.checkedSeeds();
@@ -364,15 +364,15 @@ public final class SeedSearcher {
                     distInfo.append(entry.getKey()).append(" ~").append(entry.getValue()).append(" blocks");
                 }
                 if (WyWFDebug.ENABLED) {
-                    LOGGER.info("===== Search finished: seed {} chosen from {} candidate(s) after {} checked seeds ({} ms, ~{} seeds/sec) native={} =====",
+                    LOGGER.debug("===== Search finished: seed {} chosen from {} candidate(s) after {} checked seeds ({} ms, ~{} seeds/sec) native={} =====",
                             chosen.seed, poolSize, snap.checkedSeeds(), snap.elapsedMs(),
                             snap.elapsedMs() > 0 ? Math.round(snap.checkedSeeds() * 1000.0 / snap.elapsedMs()) : 0,
                             searchCfg.nativeMode());
-                    LOGGER.info("  origin ({}, {}), distances: {}", chosen.centerX, chosen.centerZ, distInfo);
+                    LOGGER.debug("  origin ({}, {}), distances: {}", chosen.centerX, chosen.centerZ, distInfo);
                 }
                 if (!current.cancelledByUser && revision.get() == request) onFound.accept(finalResult);
             } else {
-                if (WyWFDebug.ENABLED) LOGGER.warn("===== Search finished: no matching seed found. Checked {} seeds ({} ms, ~{} seeds/sec) native={} =====",
+                if (WyWFDebug.ENABLED) LOGGER.debug("===== Search finished: no matching seed found. Checked {} seeds ({} ms, ~{} seeds/sec) native={} =====",
                         snap.checkedSeeds(), snap.elapsedMs(),
                         snap.elapsedMs() > 0 ? Math.round(snap.checkedSeeds() * 1000.0 / snap.elapsedMs()) : 0,
                         searchCfg.nativeMode());
@@ -402,7 +402,7 @@ public final class SeedSearcher {
                         kept.add(term);
                     } else {
                         changed = true;
-                        LOGGER.info("Structure '{}' is not present in this game version — ignoring keyword", term.canonical);
+                        LOGGER.debug("Structure '{}' is not present in this game version — ignoring keyword", term.canonical);
                     }
                 }
                 case BIOME -> {
@@ -410,12 +410,12 @@ public final class SeedSearcher {
                         kept.add(term);
                     } else {
                         changed = true;
-                        LOGGER.info("Biome '{}' is not present in this game version — ignoring keyword", term.canonical);
+                        LOGGER.debug("Biome '{}' is not present in this game version — ignoring keyword", term.canonical);
                     }
                 }
                 case OBJECT -> {
                     changed = true;
-                    LOGGER.info("Object '{}' cannot be searched offline yet — ignoring keyword", term.canonical);
+                    LOGGER.debug("Object '{}' cannot be searched offline yet — ignoring keyword", term.canonical);
                 }
                 default -> kept.add(term);
             }
@@ -494,7 +494,7 @@ public final class SeedSearcher {
         current.running.set(false);
         if (current.stream != null) current.stream.close();
         current.progress.finish();
-        if (WyWFDebug.ENABLED) LOGGER.warn("[SeedSearcher] Search cancelled by user");
+        if (WyWFDebug.ENABLED) LOGGER.debug("[SeedSearcher] Search cancelled by user");
         shutdownPool();
     }
 

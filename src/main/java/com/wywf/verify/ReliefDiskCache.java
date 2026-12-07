@@ -104,8 +104,9 @@ final class ReliefDiskCache {
                 && request.focus().getZ() < request.z() + ReliefBlocks.SIZE) {
             fogFocus = "_" + request.focus().getX() + "_" + request.focus().getY() + "_" + request.focus().getZ();
         }
+        String endRevision = request.dimension() == DimensionSpace.END ? "_2" : "";
         return ROOT.resolve(world + "_" + request.dimension().name() + "_" + request.x() + "_" + request.z()
-                + "_" + request.cut() + fogFocus + ".gz");
+                + "_" + request.cut() + fogFocus + endRevision + ".gz");
     }
 
     private static List<ReliefTile> read(Path file, ReliefRequest request) {

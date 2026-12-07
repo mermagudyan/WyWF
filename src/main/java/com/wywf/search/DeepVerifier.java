@@ -56,7 +56,7 @@ public final class DeepVerifier {
         for (int i = 0; i < limit; i++) {
             SearchResult r = candidates.get(i);
             Verdict v = verify(factory, structureChecker, dense, query, config, r, biomeRadiusChunks);
-            if (WyWFDebug.ENABLED) LOGGER.info("[deep-verify] seed {} -> {} ({})", r.seed, v.pass() ? "PASS" : "FAIL", v.note());
+            if (WyWFDebug.ENABLED) LOGGER.debug("[deep-verify] seed {} -> {} ({})", r.seed, v.pass() ? "PASS" : "FAIL", v.note());
             if (v.pass()) {
                 passed++;
                 double rank = distanceFirst ? r.distanceToStructure() : v.score();
@@ -68,7 +68,7 @@ public final class DeepVerifier {
                 }
             }
         }
-        if (WyWFDebug.ENABLED) LOGGER.info("[deep-verify] {}/{} candidates verified in {} ms; ranking={}; winner={}",
+        if (WyWFDebug.ENABLED) LOGGER.debug("[deep-verify] {}/{} candidates verified in {} ms; ranking={}; winner={}",
                 passed, limit, System.currentTimeMillis() - t0,
                 distanceFirst ? "strict(distance)" : "soft(score)",
                 best == null ? "none" : best.seed);
@@ -86,8 +86,9 @@ public final class DeepVerifier {
                 com.wywf.core.SearchCancellation.checkpoint();
                 var verdict=verify(factory,checker,dense,query,config,candidate,radius);
                 com.wywf.core.SearchCancellation.checkpoint();
-                if(WyWFDebug.ENABLED)LOGGER.info("[deep-verify] seed {} -> {} ({})",candidate.seed,verdict.pass()?"PASS":"FAIL",verdict.note());
-                if(verdict.pass())result.add(candidate);
+                if (WyWFDebug.ENABLED) LOGGER.debug("[deep-verify] seed {} -> {} ({})",candidate.seed, verdict.pass() ? "PASS" : "FAIL", verdict.note());
+                if (verdict.pass())
+                    result.add(candidate);
             }
         }catch(java.util.concurrent.CancellationException cancelledCheck){}
         return List.copyOf(result);
