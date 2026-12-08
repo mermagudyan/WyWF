@@ -195,10 +195,8 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                     int type = color & ReliefTile.FACE_TYPE;
                     if ((color == 0 || ReliefTile.shaped(type))
                             && openAir != null && y < tile.ground()[col] && openAir.contains(x, y, z)) {
-                        if (offset == depth - 1) {
-                            int capY = color == 0 ? y : y - 1;
-                            face(faces, cell, capY, TOP, ReliefTile.CAVE_SHADOW);
-                        }
+                        if (offset == depth - 1)
+                            face(faces, cell, y - 1, TOP, ReliefTile.CAVE_SHADOW);
                         int distance = openAir.caveDistance(x, y, z);
                         if (distance == ReliefOpenAir.CAVE_FOG_DISTANCE) {
                             if (caveEnd(tile, col, x, y - 1, z, openAir))
@@ -208,8 +206,12 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                         }
                         for (int d = 0; d < neighbors.length; d++) {
                             var neighbor = neighbors[d];
-                            if (neighbor == null) continue;
                             int nx = x + SIDE_X[d], nz = z + SIDE_Z[d];
+                            if (neighbor == null) {
+                                if (nx >= 0 && nx < side && nz >= 0 && nz < side)
+                                    face(faces, nz * side + nx, y, opposite(SIDE_FACES[d]), ReliefTile.CAVE_SHADOW);
+                                continue;
+                            }
                             if (neighbor.belowSample(columns[d], y) || distance == ReliefOpenAir.CAVE_FOG_DISTANCE
                                     && caveEnd(neighbor, columns[d], nx, y, nz, openAir))
                                 face(faces, nz * side + nx, y, opposite(SIDE_FACES[d]), ReliefTile.CAVE_SHADOW);
@@ -251,7 +253,7 @@ record ReliefMesh(int side, int[] faces, int minimum, int maximum, float[] sunli
                             int c = columns[d];
                             boolean underRoof = neighbor.ground() != null && y < neighbor.ground()[c]
                                     && neighbor.colors()[c] != 0;
-                            boolean exposedSide = openAir == null
+                            boolean exposedSide = openAir == null || y > neighbor.heights()[c]
                                     || openAir.contains(x + SIDE_X[d], y, z + SIDE_Z[d]) || outside && !underRoof;
                             if (exposedSide && neighbor.voxel(c, y) == 0 && !neighbor.belowSample(c, y)) {
                                 visibleWater = true;

@@ -94,8 +94,7 @@ public final class VerificationScreen extends Screen {
             List<String> wrapped = new ArrayList<>();
             for (String line : all) {
                 if (line.isEmpty()) wrapped.add("");
-                else wrapped.addAll(font.getSplitter().splitLines(line, Math.max(20, width - 32),
-                        net.minecraft.network.chat.Style.EMPTY).stream().map(net.minecraft.network.chat.FormattedText::getString)
+                else wrapped.addAll(font.splitIgnoringLanguage(net.minecraft.network.chat.FormattedText.of(line), Math.max(20, width - 32)).stream().map(text -> text.getString(Integer.MAX_VALUE))
                         .toList());
             }
             lines = List.copyOf(wrapped);
@@ -109,7 +108,10 @@ public final class VerificationScreen extends Screen {
     }
     @Override public void onClose() { Minecraft.getInstance().setScreenAndShow(parent); }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX();
+        int my = g.mouseY();
+        float tick = g.partialTicks();
         g.fill(0, 0, width, height, 0xEE152027);
         g.text(font, title, 12, 12, 0xFFFFFFFF);
         g.text(font, MapTexts.label("verify_seed", result.seed), 12, 36, 0xFFDFE8DC);
@@ -121,6 +123,6 @@ public final class VerificationScreen extends Screen {
                 g.text(font, lines.get(scroll + i), 12, 57 + i * 12, 0xFFD7E3E8);
         }
         if (error != null) g.text(font, font.plainSubstrByWidth(error, width - 24), 12, 75, 0xFFFFC0AA);
-        super.extractRenderState(g, mx, my, tick);
+        super.extractRenderState(g);
     }
 }

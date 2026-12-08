@@ -5,8 +5,7 @@ import com.wywf.verify.BlockMapColors;
 
 public final class BiomeMapColors {
     public static boolean cave(String id) {
-        return id.equals("minecraft:lush_caves") || id.equals("minecraft:dripstone_caves")
-                || id.equals("minecraft:deep_dark") || id.equals("minecraft:sulfur_caves");
+        return DimensionSpace.isCaveBiome(id);
     }
 
     public static int[] raster(BiomeMapSnapshot map, boolean temperature, boolean borders) {

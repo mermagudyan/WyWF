@@ -154,7 +154,7 @@ jar {
     inputs.property "archivesName", project.base.archivesName
 
     from("LICENSE") {
-        rename { "${it}_${project.base.archivesName}"}
+        rename { "${it}_${project.base.archivesName.get()}"}
     }
 
     // Native DLL now comes via sourceSets.main.resources (see below),

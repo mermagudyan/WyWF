@@ -1,50 +1,70 @@
 # What you Want to Find (WyWF)
 
-A client-side Fabric mod for Minecraft 1.21.x and 26.x that turns the **Seed** field in the world-creation screen into a
-natural-language search bar. Instead of a number, you describe the world you want
-and the mod searches for a seed that matches — fully offline, without generating
-chunks.
+A client-side Fabric mod that turns the **Seed** field in the world-creation
+screen into a natural-language search bar. Describe the world you want and the
+mod looks for seeds that match. WyWF 2.0.0 adds a visual constructor, candidate
+cards, local server verification, and 2D and 3D maps.
 
 ## Version compatibility
 
 ![In-game compatibility table preview](.github/assets/version-compatibility.gif)
 
-Choose matching releases of WyWF and DIY Lib for Minecraft 26.x.
+Choose matching WyWF 2.0.0 and DIY Lib 0.1.0 JARs for your Minecraft version.
 
-| Minecraft               | WyWF and DIY Lib | Minimum Fabric Loader |
-|-------------------------|-------------------------| --- |
-| 26.1, 26.1.2, 26.2 26.3 | `26.x` and for 26.3 `26.3`  | 0.19.5 |
-
-Build with the matching sibling checkout (`../diy-lib` or `../diy-lib-26.x`),
-pass `-PdiyLibDir=<path>`, or publish the matching DIY Lib `0.1.0` artifact to
-your local Maven repository with `publishToMavenLocal`.
+| Minecraft | JAR suffix | Java | Minimum Fabric Loader |
+|-----------|------------|------|-----------------------|
+| 1.20.1–1.20.4 | `1.20.x` | 17 | 0.17.0 |
+| 1.20.5–1.20.6 | `1.20.x` | 21 | 0.17.0 |
+| 1.21.1–1.21.11 | `1.21.x` | 21 | 0.18.4 |
+| 26.1–26.2 | `26.x` | 25 | 0.19.5 |
+| 26.3 | `26.3` | 25 | 0.19.5 |
+| 26.4 RC1 | `26.4-rc-1` | 25 | 0.20.0 |
 
 ## What it does
 
-Type a description into the Seed field, for example:
+In **Singleplayer → Create New World → World**, click the compass next to
+**Seed** to open the constructor. Pick biomes and structures on the map, set
+their distances from the search center, or start with a preset. You can also
+type a query into the Seed field, for example:
 
 ```
-village near warm ocean       mansion dark forest
-desert temple in desert       near deep dark
-spawn on sand                 some 4 village
-never plains village          only desert pyramid
-between 500 to 800 village   spawn on any solid
+village near warm ocean
+between 0..64 village AND near cherry grove
+(near village OR near ruined portal) AND NOT between 0..64 ancient city
+spawn on sand
 ```
 
-When you press **Create New World**, the mod:
-
-1. Parses the text. If it contains no recognized keywords (or is a plain number),
-   nothing happens and the world is created normally.
-2. Otherwise it opens a search screen and looks for a seed whose world — around
-   the origin `(0, 0)` — matches your description.
-3. When a seed is found, it fills the Seed field with that number and creates the
-   world as usual.
+1. Click **Find** in the constructor, or start world creation with a text
+   query in the Seed field. A numeric seed still creates a world normally.
+2. WyWF lists matching seeds as candidate cards. Open **Details**, copy a
+   seed, or search for more candidates. The local server can verify what
+   actually generates, including supported structure variants and chest
+   contents. Search history can restore results for the same query and
+   compatible world settings.
+3. Open **Map / 3D** to inspect a candidate, then click **Create** on the
+   selected result to play that seed.
 
 Keywords are recognized in **Russian and English**.
 
+### Maps
+
+- **2D.** Switch between General, Biomes, Top view and Terrain. Use
+  **Layers** to choose which structures appear and right-click to copy
+  coordinates or open **3D view here**.
+- **3D relief.** Rotate, pan, and zoom. Change the map size in chunks, view
+  the Overworld, Nether or End, or use **Caves** to look underground.
+  **3D view here** moves the area being loaded to the spot you clicked.
+  **Go to structure** centers the view on a structure.
+- **In a world.** Open the map with **M** or the compass in the pause menu.
+  Explored chunks and discovered structures can be saved locally.
+- **Saved worlds.** Use the compass in the world list to view saved chunks in
+  2D or 3D. For older saves, WyWF asks before making a temporary copy of the map
+  data. Saves from a newer Minecraft version require a compatible client.
+
 ## Query language
 
-A query is a list of keywords, each optionally preceded by a modifier:
+A query is a list of keywords, each optionally preceded by a modifier. Use
+`AND`, `OR`, `NOT` and parentheses to combine conditions:
 
 | Modifier (EN / RU)                            | Meaning                                                                                                                                 |
 |-----------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
@@ -54,8 +74,9 @@ A query is a list of keywords, each optionally preceded by a modifier:
 | `far` / далеко, вдали…                        | far away (~500–1000 blocks)                                                                                                             |
 | `some N` / несколько, много…                  | N or more structures nearby (if the number of structures is not specified (i.e., N structures), it searches for 2 structures by default |
 | `only` / только, лишь, одна…                  | exactly one structure nearby (~500 blocks)                                                                                              |
-| `between x1 to x2 (x1..x2)` / между, от…      | structure within a distance range                                                                                                       |
+| `between x1 to x2 (x1..x2)` / между, от…      | target within a distance range                                                                                                       |
 | `under` / под, снизу                          | the surface biome at that spot                                                                                                          |
+| `exactly N` / `at most N`                    | count matching structures within the chosen distance                                                                                    |
 | `no`, `not`, `without` `never` / нет, не, без | must **not** be present (~500-1000 blocks)                                                                                              |
 
 Keywords fall into four categories:
@@ -75,7 +96,7 @@ dark-forest biome, not `forest`).
 
 ### Spawn block
 
-You can ask for the block the player ends up standing on at the world origin.
+You can ask for the block at the chosen search center. This defaults to spawn.
 The query must contain a *trigger* (`spawn`, `on`, `на`, `блок`, `block`,
 `onto`, `встань`, `стоять`) immediately followed by a block name:
 
@@ -90,10 +111,8 @@ on the stone block
 - If the requested block can never be a world-origin surface block (e.g.
   `spawn on lava`), the term is ignored rather than failing the search.
 - `any solid` always matches.
-- The block is predicted from the biome at the origin chunk (the mod cannot run
-  the vanilla voxel spawn finder offline on the client), so the prediction is
-  approximate — beaches, rivers and snow layers may differ. It is accurate
-  enough to reliably find e.g. desert (sand) or snowy (snow) spawns.
+- The search can estimate the surface block before generation. A local server
+  check can use the generated world, including beaches, rivers and snow layers.
 
 ## How the search works
 
@@ -107,8 +126,8 @@ checked by `SeedValidator`:
   specific biome, the biome at that spot is verified (via tags when
   available). Nether structures use a dedicated nether generator.
 - **Biomes** are sampled from the vanilla `MultiNoiseBiomeSource`. When the
-  native library is present, `CubiomesBridge` answers `getBiomeAt` up to
-  ~50× faster; otherwise a reusable Java sampler is used. Cave biomes
+  native library is present, `CubiomesBridge` accelerates `getBiomeAt`. A reusable Java sampler is available when the
+  native library cannot be loaded. Cave biomes
   (`deep dark`, `lush caves`, `dripstone caves` and `sulfur_caves` with
   `near`) are sampled underground at `Y≈-50`.
 
@@ -118,8 +137,9 @@ The seed space is split 48/16: an outer loop over the low 48-bit base and an
 inner loop over the high 16 bits. Before scanning the 65 536 inner seeds, a
 cheap placement-only prefilter (region-scan, no biome check) can skip the
 whole group. Biome-only queries at origin may optionally use a linear walk
-(`0, +1, -1, …`) for small memorable seeds. Every candidate is re-checked
-exhaustively by `DeepVerifier` before it is shown.
+(`0, +1, -1, …`) for small memorable seeds. Candidates go through `DeepVerifier`. The local server check can then
+generate the relevant chunks and verify conditions that need block or
+structure data.
 
 ### Fast sampling
 
@@ -133,9 +153,8 @@ faster.
 
 ## Configuration
 
-With Mod Menu installed, open **Mods → What you Want to Find → Configure** to launch the constructor.
-Its **Settings** tab contains the search and map options. The world creation screen also offers
-**More → WyWF Settings** when Mod Menu is absent
+Open the constructor’s **Settings** tab to configure search and map options,
+or open it through **Mods → What you Want to Find → Configure** with Mod Menu.
 
 Defaults (`SearchConfig`):
 
@@ -152,7 +171,9 @@ Defaults (`SearchConfig`):
 - Search center: `SPAWN` (default) or `ORIGIN`.
 - Native acceleration: `AUTO` (use DLL if present, otherwise Java),
   `NATIVE` (require DLL) or `CLASSIC` (Java-only).
-- Query language: `EN` / `RU` / `AUTO` (both).
+- Query language: `EN` (default), `RU`, or `AUTO` (both).
+- Local server checks, search history and GPU relief rendering are enabled
+  by default. The 3D map can fall back to CPU rendering.
 
 ### Logging
 
@@ -192,7 +213,7 @@ Copy-paste the seed:
 - **Objects** (`tree`, `water`, `lava`) are recognized but not searched yet.
 - Matches are checked around your chosen center (`SPAWN` by default). When
   `SPAWN` is used, the mod estimates the world spawn from the seed before
-  checking — an approximation that `DeepVerifier` re-checks before showing.
+  checking. The local server can verify it against the generated world.
 
 ## Building
 
@@ -251,7 +272,7 @@ dependency, so it works out of the box.
 
 ### Capture the compatibility table
 
-Run these commands from the `26.3` checkout. 
+Run these commands from the `26.3` checkout.
 The test screen opens on the Minecraft panorama and stays open until you leave it.
 Its border uses a ten-second loop.
 
@@ -265,30 +286,32 @@ Relative output paths are resolved from the project directory.
 
 ### Output
 
-The built mod jars are written to:
+The development JAR is written to:
 
 ```
-build/libs/wywf-2.0.0+26.3.jar
-build/libs/wywf-2.0.0+26.x.jar
+build/libs/wywf-2.0.0+26.4-rc-1.jar
 ```
 
-(the name is `<archives_base_name>-<mod_version>.jar`, taken from
-`gradle.properties`). Build DIY Lib with its own Gradle wrapper to get `diylib-0.1.0+26.3.jar` or `diylib-0.1.0+26.x.jar` in its `build/libs/` directory.
+Build DIY Lib with its own Gradle wrapper to get `diylib-0.1.0+26.4-rc-1.jar`
+in its `build/libs/` directory. The regular Gradle build targets the Minecraft
+version in `gradle.properties`. Use the release builder below for the
+multiversion packages. The matching DIY Lib checkout can be set with
+`-PdiyLibDir=<path>`.
 
-### Build all three branches on Windows
+### Build all release branches on Windows
 
-Run the script from the `26.3` checkout with the `26.x` and `1.21.x` working
-trees alongside it in `WyWF_26.x` and `WyWF_1.21.x`. Use `-Wywf26x` and `-Wywf121x` to supply other paths.
+Run the script from the `26.3` checkout with the WyWF and DIY Lib working
+trees alongside it.
 
 ```powershell
-powershell -NoProfile -File .\build-all\Build-All.ps1
+foreach ($line in '26.3','26.x','1.21.x','1.20.x') {
+    & .\build-all\Build-All.ps1 -BuildTarget $line `
+        -Wywf121x ..\WyWF_1.21.x -Wywf120x ..\WyWF_1.20.x
+}
 ```
 
-Use `-Offline` once the dependencies are cached. The script checks the shared code
-and native library across the 26 branches, runs the builds and tests, and copies the
-verified JARs beside the script: three WyWF builds and two standalone DIY Lib
-builds. Sync shared `src/main` changes across `26.3`
-and `26.x`. Keep version-specific sources and resources in each branch's `src/mc*`.
+Use `-Offline` once dependencies are cached. Release JARs are written beside
+the script.
 
 ### Troubleshooting
 
@@ -301,9 +324,8 @@ and `26.x`. Keep version-specific sources and resources in each branch's `src/mc
 ## Installation
 
 1. Install Fabric Loader for your Minecraft version using the compatibility table above.
-2. Install Fabric API, WyWF and DIY Lib as separate JARs in `mods/`.
+2. Put Fabric API, WyWF and DIY Lib in `mods/` as three separate JARs.
 3. Optionally install Mod Menu to open WyWF's settings and project links.
-   Check the loader requirement of your Mod Menu version separately.
 
 ## Extending the dictionary
 

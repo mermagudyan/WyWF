@@ -12,6 +12,12 @@ Written in plain language — every change, explained so anyone can understand.
   and parentheses, ask for exact or minimum and maximum structure counts,
   and narrow supported targets with structure tags. The syntax and suggestion
   screens help identify conflicting conditions and edit the request
+- **More abandoned camp variants.** Search for a camp in a specific biome on
+  versions that have camps. For example, look for a cherry grove camp, a
+  dappled forest camp or a snowy taiga camp
+- **Icons for structures.** The constructor and maps show matching icons for
+  villages, witch huts, ruined portals, abandoned camp variants and other
+  structures
 - **Search for items in structure chests.** Use the item picker to select
   quantities and a container type where available. The game checks whether a
   single chest contains the requested items. Loot advice flags items or quantities
@@ -24,7 +30,8 @@ Written in plain language — every change, explained so anyone can understand.
   seed or search-center coordinates. `Search more` adds candidates to the list.
   `Verify on server` checks the collected candidates on every page. The layout
   is shared by offline and server-verified results
-  Selected confirmed worlds have an orange-to-green border with light and dark shades
+  Selected confirmed worlds have an animated border in the palette for the
+  running Minecraft version
 - **Reuse searches from history.** For the same query and world settings, reopen
   saved offline candidates with their positions and biome distances, or recheck
   saved server-mode seeds against the current world generation
@@ -45,10 +52,12 @@ Written in plain language — every change, explained so anyone can understand.
   Dropdowns reveal text and icons inside their borders as they open, and can
   open upward when there is more room there. DIY Lib supplies the shared controls,
   vanilla-style buttons and keyboard navigation
+- **Ice Caves on Minecraft 26.4.** Find them through seed search, pick them in
+  the constructor, or view them on the underground biome map
 
 ### Changed
-- **Minecraft-specific builds.**  For WyWF to work in Minecraft version 26.3.x,
-  you need the DIY Lib version for 26.3
+- **Minecraft-specific builds.** For WyWF to work, you need the DIY Lib
+  build for the same Minecraft version
 - **Search filters do less expensive work.** If a candidate already fails a
   structure condition, the search can skip the biome samples. Fast placement
   checks narrow the pool before deeper offline validation and optional local
@@ -64,7 +73,7 @@ Written in plain language — every change, explained so anyone can understand.
   headings and ordinary labels are easier to read. Sliders expose their current
   value and show clearly when another setting locks them
 - **“Did you mean?” and related dialogs use the same style.** Text wraps in a
-  textured panel with a gold title and standard Minecraft buttons. The suggested
+  textured panel with an animated accent and standard Minecraft buttons. The suggested
   words are highlighted so you can see what would change before applying them
 
 ### Fixed

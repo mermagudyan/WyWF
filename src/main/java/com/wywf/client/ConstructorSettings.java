@@ -169,7 +169,7 @@ final class ConstructorSettings {
             widget.setX(x);
             widget.setY(y+row.offset-scroll+(widget instanceof SettingSlider
                     ? 28 : 15)+Math.max(0,row.lines().size()-1)*font.lineHeight);
-            widget.visible=widget.getY()+widget.getHeight()>y&&widget.getY()<bottom;
+            widget.setVisible(widget.getY()+widget.getHeight()>y&&widget.getY()<bottom);
         }
     }
     private void open(ConstructorDropList list) {
@@ -215,7 +215,7 @@ final class ConstructorSettings {
             return true;
         }
         for(var row:rows)
-            if(row.widget!=null&&row.widget.visible&&row.widget.isMouseOver(event.x(),event.y())){
+            if(row.widget!=null&&row.widget.isVisible()&&row.widget.isMouseOver(event.x(),event.y())){
             if(focused!=null)
                 focused.setFocused(false);
             focused=row.widget;
@@ -278,7 +278,7 @@ final class ConstructorSettings {
                     g.text(font, line, x, lineY, 0xFFFFFFFF);
                 lineY += font.lineHeight;
             }
-            if(row.widget!=null&&row.widget.visible)row.widget.extractRenderState(g,mx,my,delta);
+            if(row.widget!=null&&row.widget.isVisible())row.widget.extractRenderState(g);
         }
         g.disableScissor();
         if(maxScroll()>0){
@@ -288,10 +288,10 @@ final class ConstructorSettings {
     }
     void popup(GuiGraphicsExtractor g,int mx,int my){
         for (var row : rows) {
-            if (row.widget instanceof ConstructorDropList list && list != open && list.visible)
+            if (row.widget instanceof ConstructorDropList list && list != open && list.isVisible())
                 list.drawPopup(g, mx, my, Math.max(0, bottom - list.getBottom()), 1);
         }
-        if (open != null && open.visible)
+        if (open != null && open.isVisible())
             open.drawPopup(g, mx, my, popupHeight(), 1);
     }
 }

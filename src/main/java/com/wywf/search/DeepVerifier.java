@@ -56,7 +56,7 @@ public final class DeepVerifier {
         for (int i = 0; i < limit; i++) {
             SearchResult r = candidates.get(i);
             Verdict v = verify(factory, structureChecker, dense, query, config, r, biomeRadiusChunks);
-            if (WyWFDebug.ENABLED) LOGGER.info("[deep-verify] seed {} -> {} ({})", r.seed, v.pass() ? "PASS" : "FAIL", v.note());
+            if (WyWFDebug.ENABLED) LOGGER.debug("[deep-verify] seed {} -> {} ({})", r.seed, v.pass() ? "PASS" : "FAIL", v.note());
             if (v.pass()) {
                 passed++;
                 double rank = distanceFirst ? r.distanceToStructure() : v.score();
@@ -68,7 +68,7 @@ public final class DeepVerifier {
                 }
             }
         }
-        if (WyWFDebug.ENABLED) LOGGER.info("[deep-verify] {}/{} candidates verified in {} ms; ranking={}; winner={}",
+        if (WyWFDebug.ENABLED) LOGGER.debug("[deep-verify] {}/{} candidates verified in {} ms; ranking={}; winner={}",
                 passed, limit, System.currentTimeMillis() - t0,
                 distanceFirst ? "strict(distance)" : "soft(score)",
                 best == null ? "none" : best.seed);
@@ -86,7 +86,7 @@ public final class DeepVerifier {
                 com.wywf.core.SearchCancellation.checkpoint();
                 var verdict=verify(factory,checker,dense,query,config,candidate,radius);
                 com.wywf.core.SearchCancellation.checkpoint();
-                if(WyWFDebug.ENABLED)LOGGER.info("[deep-verify] seed {} -> {} ({})",candidate.seed,verdict.pass()?"PASS":"FAIL",verdict.note());
+                if(WyWFDebug.ENABLED)LOGGER.debug("[deep-verify] seed {} -> {} ({})",candidate.seed,verdict.pass()?"PASS":"FAIL",verdict.note());
                 if(verdict.pass())result.add(candidate);
             }
         }catch(java.util.concurrent.CancellationException cancelledCheck){}
@@ -242,7 +242,7 @@ public final class DeepVerifier {
         if (bc.isUnderground(b) && mod == Modifier.BETWEEN) {
             int qy = bc.quartYFor(b);
             int radius = (Math.max(1, term.betweenMax) + 15) / 16;
-            var field = bc.sampleField(ctx, cx, cz, qy, radius, bc.effectiveStep(qy, radius));
+            var field = bc.sampleField(ctx, cx, cz, qy, radius, bc.effectiveStep(qy, radius), VanillaBiomeChecker.nativeKnowsBiome(b));
             var key = bc.keyOf(b);
             int distance = key != null ? field.nearestDistanceBlocks(key, term.betweenMin, term.betweenMax) : -1;
             return distance >= 0 ? ok(rel(distance, Math.max(1, term.betweenMax))) : fail("cave distance range failed");
@@ -257,7 +257,7 @@ public final class DeepVerifier {
                     : effective == Modifier.NEVER ? biomeRadiusChunks
                     : effective == Modifier.IN ? (IN_BLOCKS + 15) / 16 : (NEAR_BLOCKS + 15) / 16;
             int step = bc.effectiveStep(qy, rad);
-            var f = bc.sampleField(ctx, cx, cz, qy, rad, step);
+            var f = bc.sampleField(ctx, cx, cz, qy, rad, step, VanillaBiomeChecker.nativeKnowsBiome(b));
             boolean pass = bc.evalUnderground(f, b, effective, NEAR_BLOCKS, FAR_MIN, FAR_MAX, ctx, cx, cz);
             return pass ? ok(0.25) : fail("cave biome condition failed");
         }

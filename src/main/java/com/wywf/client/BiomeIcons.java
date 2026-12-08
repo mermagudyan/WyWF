@@ -2,7 +2,7 @@ package com.wywf.client;
 
 import com.wywf.map.BiomePalette;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
 
 import java.util.Map;
@@ -42,6 +42,7 @@ final class BiomeIcons {
             "frozen_ocean",
             "frozen_river",
             "grove",
+            "ice_caves",
             "ice_spikes",
             "jagged_peaks",
             "lukewarm_ocean",
@@ -91,7 +92,7 @@ final class BiomeIcons {
     static void draw(GuiGraphicsExtractor graphics, String biome, int x, int y, int size) {
         Identifier sprite = SPRITES.get(biome);
         if (sprite != null) {
-            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, size, size);
+            graphics.blitSprite(GuiPipeline.TEXTURED, sprite, x, y, size, size);
         } else {
             int inset = size / 8;
             graphics.fill(x + inset, y + inset, x + size - inset, y + size - inset, BiomePalette.color(biome));

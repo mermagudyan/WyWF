@@ -11,6 +11,7 @@ import net.minecraft.world.level.biome.Climate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -340,7 +341,7 @@ public final class SeedValidator {
                             nativeSpawn == null ? "" : nativeSpawn[1]);
                 }
             } catch (Throwable t) {
-                if (WyWFDebug.ENABLED) LOGGER.warn("[findApproxSpawnPos] CubiomesBridge.estimateSpawn() failed: {}", t.getMessage());
+                if (WyWFDebug.ENABLED) LOGGER.debug("[findApproxSpawnPos] CubiomesBridge.estimateSpawn() failed: {}", t.getMessage());
                 if (SPAWN_LOG_COUNTER.get() < 30) {
                     SPAWN_LOG_COUNTER.incrementAndGet();
                 }
@@ -361,7 +362,7 @@ public final class SeedValidator {
             // All finders failed — vanilla itself falls back to (8,8)
             int n = SPAWN_FALLBACK_WARN.getAndIncrement();
             String msg = "[findApproxSpawnPos] no spawn found for seed {} — vanilla also spawns at (8,8) here";
-            if (WyWFDebug.ENABLED) LOGGER.warn(msg, ctx.seed);
+            if (WyWFDebug.ENABLED) LOGGER.debug(msg, ctx.seed);
             SPAWN_HARD_FALLBACK.incrementAndGet();
             cx = 8;
             cz = 8;
@@ -758,7 +759,8 @@ public final class SeedValidator {
             int qy = vbc.quartYFor(canonical);
             int rChunks = biomeTermRadiusChunks(term);
             int step = vbc.effectiveStep(qy, rChunks);
-            BiomeField f = biomeChecker.sampleField(ctx, cx, cz, qy, rChunks, step);
+            BiomeField f = vbc.sampleField(ctx, cx, cz, qy, rChunks, step,
+                    VanillaBiomeChecker.nativeKnowsBiome(canonical));
             if (mod == Modifier.BETWEEN) {
                 ResourceKey<Biome> key = vbc.keyOf(canonical);
                 return key != null && f.nearestDistanceBlocks(key, term.betweenMin, term.betweenMax) >= 0;
@@ -813,16 +815,20 @@ public final class SeedValidator {
 
         VanillaBiomeChecker vbc = (biomeChecker instanceof VanillaBiomeChecker x) ? x : null;
         Map<Integer, Integer> maxRadius = new HashMap<>();
+        Set<Integer> vanillaLayers = new HashSet<>();
         for (ParsedQuery.Term t : biomeTerms) {
             int qy = (vbc != null && vbc.isUnderground(t.canonical))
                     ? vbc.quartYFor(t.canonical) : (VanillaBiomeChecker.SURFACE_Y >> 2);
             maxRadius.merge(qy, biomeTermRadiusChunks(t), Math::max);
+            if (!VanillaBiomeChecker.nativeKnowsBiome(t.canonical)) vanillaLayers.add(qy);
         }
 
         Map<Integer, BiomeField> fields = new HashMap<>();
         for (Map.Entry<Integer, Integer> e : maxRadius.entrySet()) {
             int step = (vbc != null) ? vbc.effectiveStep(e.getKey(), e.getValue()) : 4;
-            fields.put(e.getKey(), biomeChecker.sampleField(ctx, cx, cz, e.getKey(), e.getValue(), step));
+            BiomeField field = vbc == null ? biomeChecker.sampleField(ctx, cx, cz, e.getKey(), e.getValue(), step)
+                    : vbc.sampleField(ctx, cx, cz, e.getKey(), e.getValue(), step, !vanillaLayers.contains(e.getKey()));
+            fields.put(e.getKey(), field);
         }
         return fields;
     }

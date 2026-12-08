@@ -12,18 +12,20 @@ import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.wywf.core.DimensionSpace;
 import com.wywf.core.MapBackground;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.renderer.texture.TextureResources;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.resources.Identifier;
 import org.joml.Vector4f;
 
@@ -47,7 +49,7 @@ final class PlatformReliefGpu implements ReliefGpu {
     private static final RenderPipeline OUTLINE_MASK = pipeline("relief_outline_mask", false, false);
     private static final RenderPipeline OUTLINE = RenderPipeline.builder()
             .withLocation(Identifier.fromNamespaceAndPath("wywf", "pipeline/relief_outline"))
-            .withVertexShader(Identifier.withDefaultNamespace("core/screenquad"))
+            .withVertexShader(Identifier.withDefaultNamespace("core/screentriangle"))
             .withFragmentShader(Identifier.fromNamespaceAndPath("wywf", "core/relief_outline"))
             .withBindGroupLayout(BindGroupLayout.builder().withUniform(SCENE, UniformType.UNIFORM_BUFFER)
                     .withUniform("SelectedMask", UniformType.COMBINED_IMAGE_SAMPLER)
@@ -106,14 +108,6 @@ final class PlatformReliefGpu implements ReliefGpu {
                         : new DepthStencilState(CompareOp.LESS_THAN, !blend)).withCull(false).build();
     }
 
-    static void register() {
-        RenderPipelines.registerOptional(TERRAIN);
-        RenderPipelines.registerOptional(OVERLAY);
-        RenderPipelines.registerOptional(RIM);
-        RenderPipelines.registerOptional(OUTLINE_MASK);
-        RenderPipelines.registerOptional(OUTLINE);
-    }
-
     static boolean available() { return true; }
 
     static ReliefGpu create(DimensionSpace dimension) { return new PlatformReliefGpu(dimension); }
@@ -123,9 +117,9 @@ final class PlatformReliefGpu implements ReliefGpu {
                           double yaw, double pitch, double zoom, double panX, double panY, boolean slice,
                           ReliefRaster.Outline outline, int originX, int originZ) {
         if (mesh.faces().length == 0) return false;
-        var solidPipeline = RenderSystem.getCompiledPipelineNullable(TERRAIN);
-        var overlayPipeline = RenderSystem.getCompiledPipelineNullable(OVERLAY);
-        var rimPipeline = RenderSystem.getCompiledPipelineNullable(RIM);
+        var solidPipeline = RenderSystem.getCompiledPipelineNullable(TERRAIN, RenderPassLayouts.COLOR_DEPTH.subpass(0));
+        var overlayPipeline = RenderSystem.getCompiledPipelineNullable(OVERLAY, RenderPassLayouts.COLOR_DEPTH.subpass(0));
+        var rimPipeline = RenderSystem.getCompiledPipelineNullable(RIM, RenderPassLayouts.COLOR_DEPTH.subpass(0));
         if (solidPipeline == null || overlayPipeline == null || rimPipeline == null) return false;
         if (requested != mesh || this.slice != slice) {
             clearSelection();
@@ -143,8 +137,8 @@ final class PlatformReliefGpu implements ReliefGpu {
             preparation = null;
             initialize(plan);
         }
-        if (outline != null && (RenderSystem.getCompiledPipelineNullable(OUTLINE_MASK) == null
-                || RenderSystem.getCompiledPipelineNullable(OUTLINE) == null)) return false;
+        if (outline != null && (RenderSystem.getCompiledPipelineNullable(OUTLINE_MASK, RenderPassLayouts.COLOR_DEPTH.subpass(0)) == null
+                || RenderSystem.getCompiledPipelineNullable(OUTLINE, RenderPassLayouts.COLOR_ONLY.subpass(0)) == null)) return false;
         if (outline != requestedOutline) {
             clearSelection();
             requestedOutline = outline;
@@ -204,7 +198,7 @@ final class PlatformReliefGpu implements ReliefGpu {
         var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         int directions = ReliefGpuGeometry.facing(sinYaw, cosYaw, cosPitch);
         var base = translucent ? opaque : target;
-        try (var pass = encoder.createRenderPass(() -> "WyWF relief terrain", base.getColorTextureView(),
+        try (var pass = encoder.createRenderPass(() -> "WyWF relief terrain", RenderPassLayouts.COLOR_DEPTH, base.getColorTextureView(),
                 Optional.of(clear), base.getDepthTextureView(), OptionalDouble.of(1))) {
             setup(pass, solidPipeline);
             pass.setUniform(EYE, (eyeChunks == null ? emptyEye : eye).view, sampler);
@@ -214,7 +208,7 @@ final class PlatformReliefGpu implements ReliefGpu {
         if (translucent) {
             encoder.copyTextureToTexture(opaque.getColorTexture(), target.getColorTexture(), 0, 0, 0, 0, 0, width, height);
             encoder.copyTextureToTexture(opaque.getDepthTexture(), target.getDepthTexture(), 0, 0, 0, 0, 0, width, height);
-            try (var pass = encoder.createRenderPass(() -> "WyWF relief water and plants", target.getColorTextureView(),
+            try (var pass = encoder.createRenderPass(() -> "WyWF relief water and plants", RenderPassLayouts.COLOR_DEPTH, target.getColorTextureView(),
                     Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
                 setup(pass, overlayPipeline);
                 pass.setUniform(ICE, (ice == null ? emptyIce : ice).view, sampler);
@@ -224,7 +218,7 @@ final class PlatformReliefGpu implements ReliefGpu {
             }
         }
         if (slice && rim.count != 0) {
-            try (var pass = encoder.createRenderPass(() -> "WyWF Nether slice fog", target.getColorTextureView(),
+            try (var pass = encoder.createRenderPass(() -> "WyWF Nether slice fog", RenderPassLayouts.COLOR_DEPTH, target.getColorTextureView(),
                     Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
                 setup(pass, rimPipeline);
                 rim.draw(pass, null);
@@ -234,7 +228,7 @@ final class PlatformReliefGpu implements ReliefGpu {
             renderOutline(encoder, directions, outline);
         encoder.submit();
         if (!registered) {
-            Minecraft.getInstance().getTextureManager().register(textureId, new TargetTexture(target));
+            Minecraft.getInstance().getTextureManager().registerProvider(textureId, targetTexture(target));
             registered = true;
         }
         return true;
@@ -252,17 +246,17 @@ final class PlatformReliefGpu implements ReliefGpu {
         if (outlineMask == null) {
             outlineMask = new TextureTarget("WyWF selected faces", target.width, target.height, GpuFormat.RGBA8_UNORM, null);
             outlineImage = new TextureTarget("WyWF structure outline", target.width, target.height, GpuFormat.RGBA8_UNORM, null);
-            Minecraft.getInstance().getTextureManager().register(outlineId, new TargetTexture(outlineImage));
+            Minecraft.getInstance().getTextureManager().registerProvider(outlineId, targetTexture(outlineImage));
         }
         Optional<org.joml.Vector4fc> transparent = Optional.of(new Vector4f());
-        try (var pass = encoder.createRenderPass(() -> "WyWF selected faces", outlineMask.getColorTextureView(),
+        try (var pass = encoder.createRenderPass(() -> "WyWF selected faces", RenderPassLayouts.COLOR_DEPTH, outlineMask.getColorTextureView(),
                 transparent, target.getDepthTextureView(), OptionalDouble.empty())) {
-            setup(pass, RenderSystem.getCompiledPipelineNullable(OUTLINE_MASK));
+            setup(pass, RenderSystem.getCompiledPipelineNullable(OUTLINE_MASK, RenderPassLayouts.COLOR_DEPTH.subpass(0)));
             drawFacing(pass, selected, directions);
         }
         var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        try (var pass = encoder.createRenderPass(() -> "WyWF structure outline", outlineImage.getColorTextureView(), transparent)) {
-            pass.setPipeline(RenderSystem.getCompiledPipelineNullable(OUTLINE));
+        try (var pass = encoder.createRenderPass(() -> "WyWF structure outline", RenderPassLayouts.COLOR_ONLY, outlineImage.getColorTextureView(), transparent)) {
+            pass.setPipeline(RenderSystem.getCompiledPipelineNullable(OUTLINE, RenderPassLayouts.COLOR_ONLY.subpass(0)));
             pass.setUniform(SCENE, uniform);
             pass.setUniform("SelectedMask", outlineMask.getColorTextureView(), sampler);
             pass.setUniform("SceneDepth", target.getDepthTextureView(), sampler);
@@ -321,7 +315,7 @@ final class PlatformReliefGpu implements ReliefGpu {
         if (eyeChunks != null && eye == null) {
             try (var image = PortalEye.gpuAtlas()) {
                 eye = new SampledTexture("WyWF portal texture", GpuFormat.RGBA8_UNORM, image.getWidth(), image.getHeight());
-                encoder.writeToTexture(eye.texture, image);
+                image.writeToGpuTexture(encoder, eye.texture);
             }
         }
         if (plan.overlays().count() > 0) {
@@ -402,7 +396,7 @@ final class PlatformReliefGpu implements ReliefGpu {
                                ReliefRaster.Outline outline, int outlineAlpha) {
         if (registered) graphics.blit(textureId, x, y, x + width, y + height, 0, 1, 0, 1);
         if (outlineAlpha > 0 && outline != null && outline == renderedOutline && outlineImage != null)
-            graphics.blit(RenderPipelines.GUI_TEXTURED, outlineId, x, y, 0, 0, width, height,
+            graphics.blit(GuiPipeline.TEXTURED, outlineId, x, y, 0, 0, width, height,
                     outlineImage.width, outlineImage.height, outlineImage.width, outlineImage.height, outlineAlpha << 24 | 0xFFFFFF);
     }
 
@@ -438,7 +432,8 @@ final class PlatformReliefGpu implements ReliefGpu {
     }
 
     private static final class Batch {
-        private int[] data, offsets, uploadedWords;
+        private int[] data, offsets;
+        private ReliefGpuSections.Signature uploadedSignature;
         private Batch[] sections;
         private int sectionChunks;
 
@@ -458,11 +453,11 @@ final class PlatformReliefGpu implements ReliefGpu {
                 java.util.Arrays.setAll(sections, index -> new Batch());
             }
             count = part.count();
-            ReliefGpuSections.update(part, sections, batch -> batch.uploadedWords, (batch, replacement) -> {
+            ReliefGpuSections.update(part, sections, batch -> batch.uploadedSignature, (batch, replacement, signature) -> {
                 batch.close();
                 if (replacement != null) {
                     batch.initialize(replacement);
-                    batch.uploadedWords = replacement.data();
+                    batch.uploadedSignature = signature;
                 }
             });
         }
@@ -534,7 +529,7 @@ final class PlatformReliefGpu implements ReliefGpu {
                 for (var part : sections) part.close();
                 sections = null;
             }
-            uploadedWords = null;
+            uploadedSignature = null;
             if (instances != null) instances.close();
             instances = null;
             data = offsets = null;
@@ -559,12 +554,8 @@ final class PlatformReliefGpu implements ReliefGpu {
         }
     }
 
-    private static final class TargetTexture extends AbstractTexture {
-        TargetTexture(TextureTarget target) {
-            texture = target.getColorTexture();
-            textureView = target.getColorTextureView();
-            sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        }
-        @Override public void close() {}
+    private static ExternalTextureProvider targetTexture(TextureTarget target) {
+        return new ExternalTextureProvider(new TextureResources(target.getColorTexture(), target.getColorTextureView(),
+                RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)));
     }
 }

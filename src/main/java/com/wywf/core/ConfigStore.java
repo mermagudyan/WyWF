@@ -45,7 +45,7 @@ public final class ConfigStore {
             cfg.searchCenter(cfg.searchCenter());
             return cfg;
         } catch (IOException | RuntimeException e) {
-            WYWFClient.LOGGER.info("[WyWF] Failed to load config, using defaults: {}", e.getMessage());
+            WYWFClient.LOGGER.warn("[WyWF] Failed to load config, using defaults", e);
             return SearchConfig.defaults();
         }
     }
@@ -58,7 +58,7 @@ public final class ConfigStore {
                 GSON.toJson(cfg, w);
             }
         } catch (IOException e) {
-            WYWFClient.LOGGER.info("[WyWF] Failed to save config: {}", e.getMessage());
+            WYWFClient.LOGGER.warn("[WyWF] Failed to save config", e);
         }
     }
 }

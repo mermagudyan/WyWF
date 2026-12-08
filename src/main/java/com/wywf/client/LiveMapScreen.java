@@ -21,7 +21,7 @@ import net.minecraft.client.gui.layouts.Layout;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -141,7 +141,7 @@ final class LiveMapScreen extends Screen {
                 new MapTab(View.SURFACE, MapTexts.label("layer_surface"))));
         if (dimension != DimensionSpace.NETHER && dimension != DimensionSpace.END)
             tabs.add(new MapTab(View.TERRAIN, MapTexts.label("live_terrain")));
-        navigation = addRenderableWidget(ClientPlatform.navigation(manager, width, tabs.toArray(MapTab[]::new)));
+        navigation = addRenderableWidget(ClientPlatform.navigation(manager, width, tabs.toArray(MapTab[]::new), MapTab::getTabTitle));
         navigation.selectTab(view.ordinal(), false);
         y = navigation.getRectangle().height() + 5;
         footer = height - 38;
@@ -328,11 +328,14 @@ final class LiveMapScreen extends Screen {
 
     }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX();
+        int my = g.mouseY();
+        float tick = g.partialTicks();
         int header = navigation.getRectangle().height();
-        g.blit(RenderPipelines.GUI_TEXTURED, CreateWorldScreen.TAB_HEADER_BACKGROUND,
+        g.blit(GuiPipeline.TEXTURED, CreateWorldScreen.TAB_HEADER_BACKGROUND,
                 0, 0, 0, 0, width, header, 16, 16);
-        g.blit(RenderPipelines.GUI_TEXTURED, Screen.FOOTER_SEPARATOR, 0, footer, 0, 0, width, 2, 32, 2);
+        g.blit(GuiPipeline.TEXTURED, Screen.FOOTER_SEPARATOR, 0, footer, 0, 0, width, 2, 32, 2);
         if (viewport.advance() && overview != null)
             overview.dirty();
         g.fill(x, y, x + mapWidth, y + mapHeight, dimension == DimensionSpace.END ? DimensionSpace.END_VOID_COLOR : 0xFF26343D);
@@ -371,7 +374,7 @@ final class LiveMapScreen extends Screen {
         }
         g.centeredText(font, font.plainSubstrByWidth(guide, mapWidth), x + mapWidth / 2,
                 y + mapHeight + 4, 0xFFFFFFFF);
-        super.extractRenderState(g, mx, my, tick);
+        super.extractRenderState(g);
         if (context != null) context.draw(g, mx, my);
     }
 

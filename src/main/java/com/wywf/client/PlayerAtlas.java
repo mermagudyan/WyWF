@@ -30,7 +30,6 @@ public final class PlayerAtlas {
     private final Set<Long> loaded = new HashSet<>(), legacyWalked = new HashSet<>();
     private final Map<Long, BitSet> walked = new HashMap<>();
     private final Set<Long> absent = new java.util.HashSet<>();
-    private final Set<Long> provisionalBiomes = new HashSet<>(), refreshBiomes = new HashSet<>();
     private final SurfaceCache tiles = new SurfaceCache(2048);
     private SurfaceTiles topImages;
     private MapTiles biomeImages;
@@ -64,15 +63,12 @@ public final class PlayerAtlas {
         return atlas;
     }
 
-    public static void chunkLoaded(ClientLevel level, net.minecraft.world.level.chunk.LevelChunk chunk) {
+    public static void chunkLoaded(ClientLevel level, LevelChunk chunk) {
         var client = Minecraft.getInstance();
         if (client.level != level || client.player == null || client.player.isSpectator()) return;
         var atlas = current(client);
         var pos = chunk.getPos();
-        if (atlas != null) {
-            atlas.recordLoaded(SurfaceCache.key(pos.x() << 4, pos.z() << 4));
-            atlas.biomeNeighborArrived(pos.x(), pos.z());
-        }
+        if (atlas != null) atlas.recordLoaded(SurfaceCache.key(pos.x() << 4, pos.z() << 4));
     }
 
     public static void tick(Minecraft client) {
@@ -103,72 +99,42 @@ public final class PlayerAtlas {
         return biomeImages;
     }
 
-    private void biomeNeighborArrived(int chunkX, int chunkZ) {
-        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
-            long key = SurfaceCache.key((chunkX + dx) << 4, (chunkZ + dz) << 4);
-            if (provisionalBiomes.contains(key)) refreshBiomes.add(key);
-        }
-    }
-
     private boolean capture(int x, int z) {
-        long key = SurfaceCache.key(x, z);
-        var previous = tiles.get(x, z);
-        if (previous != null && !refreshBiomes.contains(key)) return false;
+        if (tiles.get(x, z) != null) return false;
         int cx = x >> 4, cz = z >> 4;
         var chunks = level.getChunkSource();
         var chunk = chunks.getChunk(cx, cz, ChunkStatus.FULL, false);
         if (chunk == null) return false;
-        refreshBiomes.remove(key);
-        var neighbors = new LevelChunk[9];
-        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++)
-            neighbors[(dz + 1) * 3 + dx + 1] = dx == 0 && dz == 0 ? chunk
-                    : chunks.getChunk(cx + dx, cz + dz, ChunkStatus.FULL, false);
-        var sampler = new AtlasBiomeSampler(level.getBiomeManager(), (qx, qy, qz) -> {
-            int index = ((qz >> 2) - cz + 1) * 3 + (qx >> 2) - cx + 1;
-            var neighbor = neighbors[index];
-            return neighbor == null ? null : neighbor.getNoiseBiome(qx, qy, qz);
-        }, chunk::getNoiseBiome);
         int startX = x & ~15, startZ = z & ~15;
-        int[] colors = previous == null ? new int[256] : previous.colors();
-        int[] heights = previous == null ? new int[256] : previous.heights();
-        String[] blocks = previous == null ? new String[256] : previous.blocks();
+        int[] colors = new int[256];
+        int[] heights = new int[256];
+        String[] blocks = new String[256];
         String[] biomes = new String[256];
         float[] temperatures = new float[256];
-        float[] climate = previous == null ? new float[256] : previous.climate();
-        if (previous == null) Arrays.fill(climate, Float.NaN);
+        float[] climate = new float[256];
+        Arrays.fill(climate, Float.NaN);
         var biomeColors = new java.util.HashMap<String, Integer>();
         var pos = new BlockPos.MutableBlockPos();
         for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
             int i = dz * 16 + dx;
-            int y = previous == null ? chunk.getHeight(Heightmap.Types.WORLD_SURFACE, dx, dz) : heights[i];
-            y = Math.max(level.getMinY(), y);
+            int y = Math.max(level.getMinY(), chunk.getHeight(Heightmap.Types.WORLD_SURFACE, dx, dz));
             pos.set(startX + dx, y, startZ + dz);
-            if (previous == null) {
-                var block = chunk.getBlockState(pos);
-                if (block.isAir()) {
-                    y = Math.max(level.getMinY(), y - 1);
-                    block = chunk.getBlockState(pos.setY(y));
-                }
-                heights[i] = dimension == DimensionSpace.END && block.isAir() ? Integer.MIN_VALUE : y;
-                colors[i] = com.wywf.verify.ReliefBlocks.surfaceColor(block, level, pos, level.getMinY(), chunk::getBlockState);
-                blocks[i] = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block.getBlock()).toString();
+            var block = chunk.getBlockState(pos);
+            if (block.isAir()) {
+                y = Math.max(level.getMinY(), y - 1);
+                block = chunk.getBlockState(pos.setY(y));
             }
-            var biome = sampler.at(pos);
+            heights[i] = dimension == DimensionSpace.END && block.isAir() ? Integer.MIN_VALUE : y;
+            colors[i] = com.wywf.verify.ReliefBlocks.surfaceColor(block, level, pos, level.getMinY(), chunk::getBlockState);
+            blocks[i] = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block.getBlock()).toString();
+            var biome = chunk.getBiome(pos.getX(), pos.getY(), pos.getZ());
             biomes[i] = biome.unwrapKey().map(id -> id.identifier().toString()).orElse("minecraft:plains");
             dev.diylib.client.render.DiyBlockColors.recordBiomeColor(biomeColors, biomes[i], biome.value());
             temperatures[i] = biome.value().getBaseTemperature();
         }
-        if (sampler.provisional()) provisionalBiomes.add(key);
-        else provisionalBiomes.remove(key);
-        var updated = new SurfaceSnapshot(seed, startX, startZ, 16, colors, heights, blocks, biomes, temperatures, climate,
-                true, biomeColors);
-        if (previous == null) keep(updated);
-        else if (!Arrays.equals(biomes, previous.biomes()) || !biomeColors.equals(previous.biomeColors())) {
-            tiles.putSavedTile(updated);
-            revision++;
-        }
-        absent.remove(key);
-        recordLoaded(key);
+        keep(new SurfaceSnapshot(seed, startX, startZ, 16, colors, heights, blocks, biomes, temperatures, climate,
+                true, biomeColors));
+        recordLoaded(SurfaceCache.key(x, z));
         return true;
     }
 
@@ -187,10 +153,6 @@ public final class PlayerAtlas {
 
     private void keep(SurfaceSnapshot tile) {
         tiles.put(tile);
-        if (provisionalBiomes.size() > 2048 || refreshBiomes.size() > 2048) {
-            provisionalBiomes.removeIf(key -> tiles.get((int)(key >> 32) << 4, (int)(long)key << 4) == null);
-            refreshBiomes.retainAll(provisionalBiomes);
-        }
         revision++;
     }
 
@@ -292,9 +254,9 @@ public final class PlayerAtlas {
         var candidates = new ArrayList<Long>();
         for (int z = Math.max(minZ, playerZ - radius); z <= Math.min(maxZ, playerZ + radius); z += 16)
             for (int x = Math.max(minX, playerX - radius); x <= Math.min(maxX, playerX + radius); x += 16) {
-                long key = SurfaceCache.key(x, z);
-                if ((tiles.get(x, z) == null || refreshBiomes.contains(key))
-                        && level.getChunkSource().hasChunk(x >> 4, z >> 4)) candidates.add(key);
+                if (tiles.get(x, z) == null && level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
+                    candidates.add(SurfaceCache.key(x, z));
+                }
             }
         candidates.sort(Comparator.comparingDouble(key ->
                 Math.hypot(((int)(key >> 32) << 4) + 8 - focusX, ((int)(long)key << 4) + 8 - focusZ)));

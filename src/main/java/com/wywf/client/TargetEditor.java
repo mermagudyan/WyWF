@@ -518,8 +518,8 @@ final class TargetEditor {
             g.text(font, trim(card.label(), Math.max(1, w - 24 - PAD)), x + 23, y + 2, TEXT);
             if (card.icon() != null) MenuItemIcon.draw(g, card.icon(), x + 4, y + 7);
             if (showCardControls(index)) {
-                card.count().extractRenderState(g, interactive ? mx : -1, interactive ? my : -1, tick);
-                card.remove().extractRenderState(g, interactive ? mx : -1, interactive ? my : -1, tick);
+                extractWidget(g, card.count(), interactive);
+                extractWidget(g, card.remove(), interactive);
             }
             g.nextStratum();
             g.outline(x, y, w, h, 0xFF55534F);
@@ -988,7 +988,7 @@ final class TargetEditor {
                     g.text(font, MenuAccent.heading(title), bounds.x() + PAD, bounds.y() + PAD, 0xFFFFFFFF);
                 drawRows(g, pointerX, pointerY, tick);
                 for (var widget : fixedWidgets)
-                    widget.extractRenderState(g, pointerX, pointerY, tick);
+                    extractWidget(g, widget, pointerX >= 0 && pointerY >= 0);
             });
         }
 
@@ -1005,7 +1005,7 @@ final class TargetEditor {
                     if (row.label() != null)
                         g.text(font, row.displayLabel(), bounds.x() + PAD, y, row.labelColor());
                     if (row.control() != null)
-                        row.control().extractRenderState(g, hovered ? mx : -1, hovered ? my : -1, tick);
+                        extractWidget(g, row.control(), hovered);
                 }
                 if (maxScroll() > 0) {
                     int top = thumbTop();
@@ -1040,15 +1040,18 @@ final class TargetEditor {
             return true;
         }
 
-        @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
+        @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g) {
+            int mx = g.mouseX();
+            int my = g.mouseY();
+            float tick = g.partialTicks();
             int x = getX(), y = getY(), width = getWidth();
-            if (active && (isHoveredOrFocused() || isMouseOver(mx, my))) g.fill(x, y, x + width, y + getHeight(), 0xFF3A3A3A);
+            if (active && (isHighlighted() || isMouseOver(mx, my))) g.fill(x, y, x + width, y + getHeight(), 0xFF3A3A3A);
             int color = active ? TEXT : 0xFF919191;
             int labelWidth = width - (section != null || switchValue != null ? 20 : 4);
             int labelX = x + 2;
             if (footerStyle != 0) {
                 int border = footerStyle == 3 ? 0xFF9E8B69 : footerStyle == 1 ? 0xFF886359 : 0xFF66645F;
-                TargetTileLayer.button(g, x, y, width, getHeight(), active, isHoveredOrFocused(), border);
+                TargetTileLayer.button(g, x, y, width, getHeight(), active, isHighlighted(), border);
                 g.centeredText(font, trim(title, labelWidth), x + width / 2, y + 4, color);
             } else {
                 if (!active && switchValue == null) TargetTileLayer.button(g, x, y, width, getHeight(), false, false, 0xFFB385E5);
@@ -1057,7 +1060,7 @@ final class TargetEditor {
             }
             if (!detail.isEmpty()) g.text(font, trim(detail, labelWidth), labelX, y + font.lineHeight + 4, 0xFFBABABA);
             if (switchValue != null) {
-                TargetTileLayer.toggle(g, x + width - 15, y + 2, 12, 12, switchValue, isHoveredOrFocused(), active);
+                TargetTileLayer.toggle(g, x + width - 15, y + 2, 12, 12, switchValue, isHighlighted(), active);
             }
             handleCursor(g);
             if (section != null)
@@ -1152,6 +1155,12 @@ final class TargetEditor {
 
     boolean canApply() {
         return validate() != null;
+    }
+
+    private static void extractWidget(GuiGraphicsExtractor graphics,
+                                      net.minecraft.client.gui.components.AbstractWidget widget, boolean interactive) {
+        if (interactive) widget.extractRenderState(graphics);
+        else graphics.extractWithoutMouse(() -> widget.extractRenderState(graphics));
     }
 
 }

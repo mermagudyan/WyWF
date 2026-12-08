@@ -149,7 +149,7 @@ final class VanillaLoot {
     }
 
     private static void logTiming(long started, int scanned, boolean matched) {
-        if (WyWFDebug.ENABLED) org.slf4j.LoggerFactory.getLogger("wywf-search").info(
+        if (WyWFDebug.ENABLED) org.slf4j.LoggerFactory.getLogger("wywf-search").debug(
                 "[loot-verify] Java/vanilla {} containers, {} ms, matched={}", scanned, (System.nanoTime() - started) / 1_000_000, matched);
     }
     private VanillaLoot() {}

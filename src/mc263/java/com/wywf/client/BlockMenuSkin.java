@@ -5,7 +5,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
 
 enum BlockMenuSkin {
@@ -24,7 +24,7 @@ enum BlockMenuSkin {
         repeat(graphics, GRASS_SIDE, x, y, width, Math.min(16, height));
         graphics.enableScissor(x, y, x + width, y + height);
         for (int dx = 0; dx < width; dx += 16)
-            graphics.blit(RenderPipelines.GUI_TEXTURED, GRASS_OVERLAY,
+            graphics.blit(GuiPipeline.TEXTURED, GRASS_OVERLAY,
                     x + dx, y, 0, 0, 16, 16, 16, 16, 0xFF83B95E);
         graphics.disableScissor();
     }
@@ -32,7 +32,7 @@ enum BlockMenuSkin {
     private static void repeat(GuiGraphicsExtractor graphics, Identifier id, int x, int y, int width, int height) {
         var texture = Minecraft.getInstance().getTextureManager().getTexture(id);
         var sampler = RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST);
-        graphics.blit(texture.getTextureView(), sampler, x, y, x + width, y + height,
+        graphics.blit(texture.textureView(), sampler, x, y, x + width, y + height,
                 0, width / 16f, 0, height / 16f);
     }
 

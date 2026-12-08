@@ -17,8 +17,8 @@ public final class SearchHistoryPrompt {
     public static void install() {
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (active(screen)) current.modal().bounds(width, height);
-            ScreenEvents.afterExtract(screen).register((parent, graphics, x, y, tick) -> {
-                if (active(parent)) current.modal().draw(graphics, x, y, tick);
+            ScreenEvents.afterExtract(screen).register((parent, graphics) -> {
+                if (active(parent)) current.modal().draw(graphics, graphics.mouseX(), graphics.mouseY(), graphics.partialTicks());
             });
             ScreenEvents.remove(screen).register(parent -> {
                 if (active(parent)) current = null;

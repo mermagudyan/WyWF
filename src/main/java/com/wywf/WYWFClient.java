@@ -22,11 +22,11 @@ public final class WYWFClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        WyWFDebug.configureLogging(LOGGER.getName());
         worldCreator = new WorldCreator();
         applyQueryLanguage(KeywordDictionary.Lang.AUTO);
         AuditLogger.enable();
         com.wywf.client.OnlineSearchBenchmark.install();
-        com.wywf.client.ReliefGpu.register();
         com.wywf.client.SearchHistoryPrompt.install();
         var mapCategory = net.minecraft.client.KeyMapping.Category.register(
                 net.minecraft.resources.Identifier.fromNamespaceAndPath("wywf", "controls"));
@@ -48,7 +48,7 @@ public final class WYWFClient implements ClientModInitializer {
             if (searcher.isRunning()) searcher.cancel();
         });
 
-        if (WyWFDebug.ENABLED) LOGGER.info("[WyWF] What you Want to Find initialized. Dictionary size: {}", dictionary.all().size());
+        if (WyWFDebug.ENABLED) LOGGER.debug("[WyWF] What you Want to Find initialized. Dictionary size: {}", dictionary.all().size());
     }
 
     // Rebuilds dictionary/parser/searcher for the language. Called at startup and on language change

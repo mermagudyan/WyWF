@@ -20,6 +20,7 @@ public final class CubiomesBridge {
     private static final int MC_26_1 = 33;
     private static final int MC_26_2 = 34;
     private static final int MC_26_3 = 35;
+    private static final int MC_26_4 = 36;
     private static volatile int resolvedSlot = -1;
 
     public static int mcSlot() {
@@ -55,9 +56,11 @@ public final class CubiomesBridge {
             slot = MC_26_1;
         } else if (minor == 2) {
             slot = MC_26_2;
-        } else {
+        } else if (minor == 3) {
             slot = MC_26_3;
-            if (minor > 3) LOGGER.warn("[CubiomesBridge] game {} newer than known slots, using {}", version, slot);
+        } else {
+            slot = MC_26_4;
+            if (minor > 4) LOGGER.warn("[CubiomesBridge] game {} newer than known slots, using {}", version, slot);
         }
         return slot;
     }
@@ -88,9 +91,9 @@ public final class CubiomesBridge {
             System.load(tempLib.toAbsolutePath().toString());
             lib = Native.load(tempLib.toAbsolutePath().toString(), NativeLib.class);
             available = true;
-            if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] Native library loaded from {}", tempLib);
+            if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] Native library loaded from {}", tempLib);
         } catch (Throwable t) {
-            LOGGER.info("[CubiomesBridge] Not available: {}: {}", t.getClass().getSimpleName(), t.getMessage());
+            LOGGER.debug("[CubiomesBridge] Not available: {}: {}", t.getClass().getSimpleName(), t.getMessage());
             available = false;
         }
     }
@@ -98,36 +101,43 @@ public final class CubiomesBridge {
     private static Path loadNativeLibrary() throws IOException {
         String os = System.getProperty("os.name").toLowerCase();
         String libName = os.contains("win") ? "wywf_native.dll" : "libwywf_native.so";
-        // Extract into the GAME directory (canonical FabricLoader.getGameDir()),
-        // never the shared TEMP dir: TEMP files get locked by antivirus / dead
-        // processes and break every subsequent launch.
+        byte[] bytes = readNativeResource(libName);
+        String hash = hashNativeLibrary(bytes);
+        int extension = libName.lastIndexOf('.');
+        String fileName = libName.substring(0, extension) + "-" + hash + libName.substring(extension);
         Path cacheDir = gameDir().resolve("wywf_cache");
         Files.createDirectories(cacheDir);
-        Path target = cacheDir.resolve(libName);
+        Path target = cacheDir.resolve(fileName);
+        if (sameBytes(target, bytes)) return target;
 
-        byte[] expected = readNativeResource(libName);
-
-        // Reuse an existing extraction when it matches by size (avoids rewriting
-        // a file another game instance may still have mapped).
-        if (Files.exists(target) && Files.size(target) == expected.length) {
-            return target;
-        }
-
-        // Write to a unique temp file first, then atomically move onto target.
-        Path tmp = cacheDir.resolve(libName + "." + ProcessHandle.current().pid() + ".tmp");
-        Files.write(tmp, expected);
+        Path temp = Files.createTempFile(cacheDir, "cubiomes-", ".tmp");
         try {
+            Files.write(temp, bytes);
             try {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException amnse) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException unsupported) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException raced) {
+                if (!sameBytes(target, bytes)) throw raced;
             }
-        } catch (IOException locked) {
-            // Target held by another process: load our own private copy instead.
-            LOGGER.warn("[CubiomesBridge] target locked ({}), loading private copy {}", locked.toString(), tmp.getFileName());
-            return tmp;
+            return target;
+        } finally {
+            Files.deleteIfExists(temp);
         }
-        return target;
+    }
+
+    private static boolean sameBytes(Path path, byte[] bytes) throws IOException {
+        return Files.isRegularFile(path) && Files.size(path) == bytes.length
+                && java.util.Arrays.equals(Files.readAllBytes(path), bytes);
+    }
+
+    private static String hashNativeLibrary(byte[] bytes) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
     }
 
     // Game dir via Fabric, else process CWD
@@ -156,21 +166,21 @@ public final class CubiomesBridge {
             } else {
                 sb.append(", container=null");
             }
-            LOGGER.warn(sb.toString());
+            LOGGER.debug(sb.toString());
             Path modsDir = gameDir().resolve("mods");
             if (java.nio.file.Files.isDirectory(modsDir)) {
                 try (java.nio.file.DirectoryStream<Path> ds =
                              java.nio.file.Files.newDirectoryStream(modsDir)) {
                     for (Path p : ds) {
                         if (p.getFileName().toString().toLowerCase().contains("wywf")) {
-                            LOGGER.warn("[CubiomesBridge]   mods entry: {} ({} bytes)", p.getFileName(),
+                            LOGGER.debug("[CubiomesBridge]   mods entry: {} ({} bytes)", p.getFileName(),
                                     java.nio.file.Files.size(p));
                         }
                     }
                 }
             }
         } catch (Throwable t) {
-            LOGGER.warn("[CubiomesBridge] diagnostics themselves failed: {}", t.toString());
+            LOGGER.debug("[CubiomesBridge] diagnostics themselves failed: {}", t.toString());
         }
     }
 
@@ -219,7 +229,7 @@ public final class CubiomesBridge {
                     for (String name : new String[]{libName, "natives/" + libName}) {
                         java.nio.file.Path p = root.resolve(name);
                         if (java.nio.file.Files.exists(p)) {
-                            if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] native found via container root: {}", p);
+                            if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] native found via container root: {}", p);
                             return java.nio.file.Files.readAllBytes(p);
                         }
                     }
@@ -246,7 +256,7 @@ public final class CubiomesBridge {
                         java.util.zip.ZipEntry e = zf.getEntry(libName);
                         if (e == null) e = zf.getEntry("natives/" + libName);
                         if (e != null) {
-                            if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] native pulled straight from {}", jar);
+                            if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] native pulled straight from {}", jar);
                             try (InputStream s = zf.getInputStream(e)) {
                                 return s.readAllBytes();
                             }
@@ -256,7 +266,7 @@ public final class CubiomesBridge {
             } catch (IOException ignored) { }
         }
 
-        dumpDiagnostics(libName);
+        if (LOGGER.isDebugEnabled()) dumpDiagnostics(libName);
         throw new FileNotFoundException(
                 "Native library '" + libName + "' not reachable via classloaders, mod container or mods/*.jar");
     }
@@ -296,7 +306,7 @@ public final class CubiomesBridge {
     private static final ThreadLocal<Pointer> GENERATOR = ThreadLocal.withInitial(() -> {
         if (lib == null) return null;
         Pointer g = lib.wywf_createGenerator(mcSlot(), 0);
-        if (WyWFDebug.ENABLED) LOGGER.info("[CubiomesBridge] Created generator mc={} at {}", mcSlot(), g);
+        if (WyWFDebug.ENABLED) LOGGER.debug("[CubiomesBridge] Created generator mc={} at {}", mcSlot(), g);
         return g;
     });
 

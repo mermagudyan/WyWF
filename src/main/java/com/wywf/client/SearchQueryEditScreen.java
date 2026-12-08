@@ -41,8 +41,11 @@ final class SearchQueryEditScreen extends Screen {
         addRenderableWidget(DiyVanillaButton.builder(ResultTexts.label("back"),b->onClose()).bounds(width/2+3,height-30,150,20).build());
         setInitialFocus(query);
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int x,int y,float delta){
-        super.extractRenderState(g,x,y,delta);
+    @Override public void extractRenderState(GuiGraphicsExtractor g){
+        int x = g.mouseX();
+        int y = g.mouseY();
+        float delta = g.partialTicks();
+        super.extractRenderState(g);
         g.centeredText(font,title,width/2,20,0xFFFFFFFF);
         int row=96;for(var line:font.split(Component.literal(MapTexts.text("edit_query_help")),width-32)){
             g.text(font,line,(width-font.width(line))/2,row,0xFFD1DBD6);

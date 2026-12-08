@@ -260,7 +260,9 @@ public final class FtpScreen extends Screen {
         find.setMessage(MapTexts.label(running() ? "ftp_cancel_scan" : "ftp_find"));
         modeList.active = !running();
         var finding = selectedFinding();
-        copy.visible = previous.visible = next.visible = finding != null;
+        copy.setVisible(finding != null);
+        previous.setVisible(finding != null);
+        next.setVisible(finding != null);
         previous.active = selected > 0;
         next.active = report != null && selected + 1 < report.findings().size();
     }
@@ -625,7 +627,10 @@ public final class FtpScreen extends Screen {
         return true;
     }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float tick) {
+    @Override public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX();
+        int my = g.mouseY();
+        float tick = g.partialTicks();
         MenuBands.draw(g, width, height, 36, footer);
         int headerY = (36 - 2 * font.lineHeight - 4) / 2;
         g.centeredText(font, title, width / 2, headerY, 0xFFFFFFFF);
@@ -714,7 +719,7 @@ public final class FtpScreen extends Screen {
         if (!mapStatus.isEmpty() && mapInfoY + line + font.lineHeight <= footer)
             g.centeredText(font, font.plainSubstrByWidth(MapTexts.text("ftp_map_status", mapStatus), viewport.width()),
                     statusX, mapInfoY + line, 0xFFBBD0D8);
-        super.extractRenderState(g,mx,my,tick);
+        super.extractRenderState(g);
         for (var child : children()) {
             if (child instanceof ConstructorDropList list && list != openDrop)
                 list.drawPopup(g, mx, my, Math.max(0, footer - list.getBottom() - 4), 1);

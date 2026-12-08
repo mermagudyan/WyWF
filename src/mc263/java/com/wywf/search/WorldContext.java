@@ -4,7 +4,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -36,7 +36,7 @@ public final class WorldContext {
     private final Supplier<RandomState> randomStateSupplier;
 
     private Climate.Sampler resolverSampler;
-    private BiomeResolver resolver;
+    private NoiseBiomeResolver resolver;
 
     private final int terrainMinY;
     private final int terrainMaxY;
@@ -112,17 +112,11 @@ public final class WorldContext {
         if (mapGenerator == null) mapGenerator = new net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator(biomeSource,
                 registries.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE_SETTINGS).getOrThrow(noiseSettingsKey));
         var bounds = net.minecraft.world.level.LevelHeightAccessor.create(terrainMinY, terrainMaxY - terrainMinY);
-        if (noiseSettingsKey.equals(NoiseGeneratorSettings.END)) {
-            int firstFree = mapGenerator.getBaseHeight(x, z,
-                    net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, bounds, randomState());
-            return firstFree == terrainMinY ? Integer.MIN_VALUE : firstFree - 1;
-        }
+        boolean end = noiseSettingsKey.equals(NoiseGeneratorSettings.END);
         var column = mapGenerator.getBaseColumn(x, z, bounds, randomState());
-        for (int y = terrainMaxY - 1; y >= terrainMinY; y--) {
-            var state = column.getBlock(y);
-            if (!state.isAir() && state.getFluidState().isEmpty()) return y;
-        }
-        return terrainMinY;
+        int top = end ? column.topBlockY() : column.findTopSolidBlockY();
+        if (top >= column.minBlockY()) return top;
+        return end ? Integer.MIN_VALUE : terrainMinY;
     }
     // Height of the top solid block via final density
     public int computeHeight(int blockX, int blockZ) {

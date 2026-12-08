@@ -19,7 +19,8 @@ final class SearchHistoryContext {
     static boolean canReuseVerification(CreateWorldScreen creator) {
         // external packs can change content while keeping the same id
         return creator.getUiState().getSettings().dataConfiguration().dataPacks().getEnabled().stream()
-                .allMatch("vanilla"::equals);
+                .allMatch(pack -> pack.equals("vanilla")
+                        || net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded(pack));
     }
     static String key(CreateWorldScreen creator, ParsedQuery query, SearchConfig config) {
         var ui = creator.getUiState();

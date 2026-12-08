@@ -43,7 +43,7 @@ public final class ConfigTranslations {
     public static synchronized String tr(String key) {
         String lang = currentLang();
         if (cache == null || !lang.equals(loadedLang)) {
-            if (WyWFDebug.ENABLED) LOGGER.info("[WyWF] Config translations: {}", lang);
+            if (WyWFDebug.ENABLED) LOGGER.debug("[WyWF] Config translations: {}", lang);
             load(lang);
             loadedLang = lang;
         }
@@ -77,7 +77,7 @@ public final class ConfigTranslations {
                 }
             }
         } catch (Exception ex) {
-            LOGGER.info("Failed to load config translations '{}': {}", resource, ex.getMessage());
+            LOGGER.debug("Failed to load config translations '{}': {}", resource, ex.getMessage());
         }
     }
 }

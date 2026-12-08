@@ -34,7 +34,7 @@ public final class QueryConflicts {
     private static Interval count(ParsedQuery.Term t){return new Interval(t.modifier==Modifier.AT_MOST?0:t.someCount,t.modifier==Modifier.AT_LEAST?Integer.MAX_VALUE:t.someCount);}
     private static int radius(ParsedQuery.Term t,SearchConfig c){
         if(t.category==KeywordDictionary.Category.STRUCTURE)return TargetDistance.radius(t,c.searchRadiusChunks()*16);
-        boolean cave=Set.of("minecraft:deep_dark","minecraft:lush_caves","minecraft:dripstone_caves","minecraft:sulfur_caves").contains(t.canonical);
+        boolean cave=DimensionSpace.isCaveBiome(t.canonical);
         if(cave&&t.modifier!=Modifier.BETWEEN&&t.modifier!=Modifier.FAR&&t.modifier!=Modifier.NEVER&&t.modifier!=Modifier.AT)return 200;
         return switch(t.modifier){case BETWEEN->t.betweenMax;case FAR->1000;case ONLY->500;case IN->64;case AT->128;case NEAR->200;case UNDER->0;default->c.biomeCheckRadiusChunks()*16;};
     }

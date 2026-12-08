@@ -28,13 +28,19 @@ public final class StructureLayers implements AutoCloseable {
     public final Set<String> enabled = new LinkedHashSet<>();
     private final Set<String> defaults=new LinkedHashSet<>();
     private java.nio.file.Path preferences;
-    private boolean endVisited, choicesLoaded;
+    private boolean endVisited, endGatewaysInitialized, choicesLoaded;
     private static final KeywordDictionary DICTIONARY = new KeywordDictionary(KeywordDictionary.Lang.EN);
     public synchronized void worldPreferences(java.nio.file.Path worldDirectory) {
-        var directory = worldDirectory.resolve("wywf");
-        preferences = directory.resolve("layers.json");
+        worldPreferences(worldDirectory, worldDirectory);
+    }
+
+    public synchronized void worldPreferences(java.nio.file.Path original, java.nio.file.Path destination) {
+        var directory = original.resolve("wywf");
+        var previous = directory.resolve("layers.json");
+        preferences = destination.resolve("wywf/layers.json");
         choicesLoaded = readPreferences(preferences);
-        if (!choicesLoaded && readPreferences(directory.resolve("live-layers.json"))) {
+        if (!choicesLoaded && ((!preferences.equals(previous) && readPreferences(previous))
+                || readPreferences(directory.resolve("live-layers.json")))) {
             choicesLoaded = true;
             save();
         }
@@ -58,6 +64,8 @@ public final class StructureLayers implements AutoCloseable {
                 restored.add(id);
             }
             boolean restoredEndVisited = data.has("endVisited") && data.get("endVisited").getAsBoolean();
+            endGatewaysInitialized = data.has("endGatewaysInitialized")
+                    && data.get("endGatewaysInitialized").getAsBoolean();
             if (!enabled.equals(restored) || endVisited != restoredEndVisited) {
                 enabled.clear();
                 enabled.addAll(restored);
@@ -80,6 +88,7 @@ public final class StructureLayers implements AutoCloseable {
             enabled.forEach(values::add);
             data.add("enabled",values);
             data.addProperty("endVisited",endVisited);
+            data.addProperty("endGatewaysInitialized", endGatewaysInitialized);
             var tmp=java.nio.file.Files.createTempFile(preferences.getParent(),".layers-",".tmp");
             try{
                 java.nio.file.Files.writeString(tmp,data.toString());
@@ -147,11 +156,15 @@ public final class StructureLayers implements AutoCloseable {
     public synchronized void dimension(com.wywf.core.DimensionSpace value) {
         if (dimension != value) {
             dimension = value;
-            close();if(value==DimensionSpace.END&&!endVisited){
-            endVisited=true;
-            enabled.add("minecraft:end_city");
-            save();
-        }
+            close();
+            if (value == DimensionSpace.END && (!endVisited || !endGatewaysInitialized)) {
+                if (!endVisited) enabled.add("minecraft:end_city");
+                if (!endGatewaysInitialized) enabled.add(com.wywf.verify.EndReturnGateways.ID);
+                endVisited = true;
+                endGatewaysInitialized = true;
+                markerVersion.incrementAndGet();
+                save();
+            }
         }
     }
     public StructureLayers(SearchResult result) {

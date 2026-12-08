@@ -429,6 +429,8 @@ public final class KeywordDictionary {
                 "lush caves", "lush cave", "lush", "lush cavern");
         registerBiome("minecraft:dripstone_caves", "капельные пещеры", "сталактитовые пещеры", "капельная пещера",
                 "dripstone caves", "dripstone cave", "dripstone", "stalactite caves");
+        registerBiome("minecraft:ice_caves", "ледяные пещеры", "ледяная пещера", "замёрзшие пещеры", "замерзшие пещеры",
+                "ice caves", "ice cave", "frozen caves", "frozen cave");
         registerBiome("minecraft:sulfur_caves", "серные пещеры", "серная пещера",
                 "sulfur caves", "sulfur cave", "sulfur", "sulphur caves");
 

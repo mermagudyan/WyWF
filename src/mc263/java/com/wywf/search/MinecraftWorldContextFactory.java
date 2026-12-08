@@ -109,7 +109,7 @@ public final class MinecraftWorldContextFactory implements WorldContextFactory {
                 ? MultiNoiseBiomeSource.createFromPreset(registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
                         .getOrThrow(MultiNoiseBiomeSourceParameterLists.NETHER))
                 : net.minecraft.world.level.biome.TheEndBiomeSource.create(registries.lookupOrThrow(Registries.BIOME));
-        var state = RandomState.create(noiseParameters, seed, holder.value());
+        var state = RandomState.createForTesting(noiseParameters, seed, holder.value());
         var sampler = state.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
         var terrain = new ReusableTerrainSampler(holder.value(), noiseParameters);
         terrain.reseed(seed);
