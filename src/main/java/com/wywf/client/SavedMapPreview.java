@@ -198,22 +198,15 @@ final class SavedMapPreview implements WorldMapSource {
                                                                   java.util.function.Consumer<List<ReliefTile>> partial) {
         var answer = new CompletableFuture<List<ReliefTile>>();
         var biomes = savedBiomes();
-        record DiskPage(List<ReliefTile> tiles, Set<Long> occupied) {}
-        var read = MapBackground.io(() -> {
-            var tiles = SavedSurfaceReader.reliefPage(directory, result().seed, request, biomes, alreadyShown);
-            var occupied = !canGenerate() ? Set.<Long>of() : SavedRegions.chunks(directory, request.dimension(),
-                    new SurfaceWindow(request.x(), request.z(), ReliefBlocks.SIZE, ReliefBlocks.SIZE));
-            return new DiskPage(tiles, occupied);
-        });
+        var read = MapBackground.io(() ->
+                SavedSurfaceReader.reliefPage(directory, result().seed, request, biomes, alreadyShown));
         answer.whenComplete((tiles, error) -> { if (answer.isCancelled()) read.cancel(false); });
-        read.whenComplete((page, error) -> {
+        read.whenComplete((saved, error) -> {
                     if (answer.isCancelled()) return;
                     if (error != null) { answer.completeExceptionally(error); return; }
-                    var saved = page.tiles();
                     if (!canGenerate()) { answer.complete(saved); return; }
                     int side = ReliefBlocks.SIZE / 16;
                     var existing = new HashSet<>(alreadyShown);
-                    existing.addAll(page.occupied());
                     for (var tile : saved) existing.add(SurfaceCache.key(tile.x(), tile.z()));
                     if (existing.size() == side * side) { answer.complete(saved); return; }
                     if (!saved.isEmpty()) partial.accept(saved);

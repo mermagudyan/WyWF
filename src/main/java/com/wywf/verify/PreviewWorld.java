@@ -31,7 +31,6 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
 
 public final class PreviewWorld {
     private static final AtomicReference<Session> active = new AtomicReference<>();
@@ -180,15 +179,6 @@ public final class PreviewWorld {
         return true;
     }
 
-    public static MinecraftServer startOrReuse(Function<Thread, MinecraftServer> factory) {
-        Session session = active.get();
-        if (session != null && session.joined && session.joinPending) {
-            session.joinPending = false;
-            return session.server;
-        }
-        return MinecraftServer.spin(factory);
-    }
-
     public static Session find(SearchResult result, ParsedQuery query, SearchConfig config) {
         Session live = active();
         if (live != null && live.summary().status() == VerificationSummary.Status.PASS && live.matches(result, query, config)) return live;
@@ -245,7 +235,7 @@ public final class PreviewWorld {
         private LevelStorageSource.LevelStorageAccess storage;
         private PackRepository packs;
         private WorldStem stem;
-        private volatile boolean cancelled, joined, joinPending, parked;
+        private volatile boolean cancelled, joined, parked;
         private record MapWork<T>(Callable<T> task, CompletableFuture<T> future, boolean relief) {
             MapWork(Callable<T> task, CompletableFuture<T> future) { this(task, future, false); }
         }
@@ -796,19 +786,27 @@ public final class PreviewWorld {
             } catch (java.io.IOException error) {
                 org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Could not save map discoveries for {}", directory, error);
             }
+            var client = Minecraft.getInstance();
+            var levelSource = client.getLevelSource();
+            String splash = WorldSplashes.choose();
+            try (var access = levelSource.validateAndCreateAccess(directory.getFileName().toString())) {
+                access.renameLevel(PreviewDirectory.worldName(splash));
+            }
             PreviewDirectory.accept(directory);
-            try{directory=PreviewDirectory.promote(directory,WorldSplashes.choose());}
-            catch(java.io.IOException error){org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn("Could not apply splash world name; keeping accepted save {}",directory,error);}
+            try {
+                directory = PreviewDirectory.promote(directory, splash);
+            } catch (java.io.IOException error) {
+                org.slf4j.LoggerFactory.getLogger(PreviewWorld.class).warn(
+                        "Could not rename accepted world directory {}", directory, error);
+            }
             joined = true;
             retained.remove(this);
             for (Session other : retained) other.cancel();
-            if (parked) {
-                new WorldOpenFlows(Minecraft.getInstance(), Minecraft.getInstance().getLevelSource()).openWorld(
-                        directory.getFileName().toString(), () -> Minecraft.getInstance().setScreenAndShow(progress));
-            } else {
-                joinPending = true;
-                Minecraft.getInstance().doWorldLoad(storage, packs, stem, Optional.of(rules), false);
-            }
+            var returnScreen = com.wywf.client.ClientPlatform.screen(client);
+            new WorldOpenFlows(client, levelSource).openWorld(directory.getFileName().toString(), () -> {
+                client.setScreenAndShow(returnScreen);
+                onError.accept(new java.io.IOException("Could not open accepted world " + directory));
+            });
         }
         public synchronized void park() {
             if (cancelled || joined || !parkable(mapOnly,summary.status())) return;

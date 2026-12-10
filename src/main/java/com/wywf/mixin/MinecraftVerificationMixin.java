@@ -4,7 +4,6 @@ import com.wywf.core.PreviewScreenGuard;
 import com.wywf.verify.PreviewWorld;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.Minecraft;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.WorldStem;
 import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.world.level.storage.LevelStorageSource;
@@ -12,7 +11,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Optional;
-import java.util.function.Function;
 
 @Mixin(Minecraft.class)
 public abstract class MinecraftVerificationMixin {
@@ -25,12 +23,6 @@ public abstract class MinecraftVerificationMixin {
         }
         com.wywf.world.WorldCreator.persistMap(storage.getLevelDirectory().path(),
                 stem.worldDataAndGenSettings().genSettings().options().seed(), fresh);
-    }
-
-    @Redirect(method = "doWorldLoad", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/server/MinecraftServer;spin(Ljava/util/function/Function;)Lnet/minecraft/server/MinecraftServer;"))
-    private MinecraftServer wywf_reuseVerifiedServer(Function<Thread, MinecraftServer> factory) {
-        return PreviewWorld.startOrReuse(factory);
     }
 
     @Inject(method = "setScreen", at = @At("HEAD"), cancellable = true, require = 0)

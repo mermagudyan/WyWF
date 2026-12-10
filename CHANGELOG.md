@@ -2,6 +2,29 @@
 
 Written in plain language — every change, explained so anyone can understand.
 
+## 2.0.1
+
+This update contains fixes and changes since WyWF 2.0.0.
+
+### Changed
+- **Seed history uses the same world creation flow as Find.** After restarting
+  Minecraft, reopen the results for the same search and pick a seed. WyWF
+  restores the information needed to create and preview that world without
+  rerunning the search.
+
+### Fixed
+- **WyWF appears in the world list.** Worlds created from search results keep
+  their WyWF name when you return to Minecraft's world list.
+- **3D maps fill in missing terrain.** The preview uses saved chunks where
+  available and generates missing chunks, even when the world has already
+  saved part of the area.
+- **Saved 3D maps open on Minecraft 26.4.** WyWF reads terrain and biomes
+  saved by 26.4 as well as worlds carried forward from 26.3.
+- **Preview worlds keep their game rules.** WyWF copies saved game rules when
+  it opens a temporary world for the map.
+- **In-game maps use the current world's seed.** WyWF ignores saved map data
+  that belongs to a different seed.
+
 ## 2.0.0
 ### New
 - **A visual search constructor.** The compass next to the seed field opens a

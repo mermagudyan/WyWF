@@ -31,7 +31,8 @@ public final class PreviewDirectory {
                                       java.util.function.BooleanSupplier cancelled) throws IOException {
         Path copy = create(parent);
         try {
-            for (String name : java.util.List.of("level.dat", "level.dat_old", "data/minecraft/world_gen_settings.dat")) {
+            for (String name : java.util.List.of("level.dat", "level.dat_old",
+                    "data/minecraft/world_gen_settings.dat", "data/minecraft/game_rules.dat")) {
                 checkCopy(cancelled);
                 Path source = world.resolve(name);
                 if (!SavedRegions.regularFile(world, source)) continue;
@@ -107,8 +108,7 @@ public final class PreviewDirectory {
         Path source=path.toAbsolutePath().normalize();
         Path parent=source.getParent().toRealPath();
         if(!source.getParent().equals(parent)||!owned(source)||!accepted(source))throw new IOException("Only an accepted owned preview can be renamed");
-        String name="WyWF - "+splash.replaceAll("(?i)\u00a7[0-9A-FK-OR]", "").replaceAll("[^A-Za-z0-9 -]", "").strip();
-        if(name.length()>90||name.length()<=7)throw new IOException("Invalid world splash name");
+        String name = worldName(splash);
         for(int n=1;n<=10000;n++){
             Path target=parent.resolve(name+(n==1?"":" ("+n+")")).normalize();
             if(!target.getParent().equals(parent))throw new IOException("World name escapes saves directory");
@@ -117,6 +117,13 @@ public final class PreviewDirectory {
             catch(FileAlreadyExistsException collision){}
         }
         throw new IOException("No free splash world name");
+    }
+
+    static String worldName(String splash) throws IOException {
+        String name = "WyWF - " + splash.replaceAll("(?i)\u00a7[0-9A-FK-OR]", "")
+                .replaceAll("[^A-Za-z0-9 -]", "").strip();
+        if (name.length() > 90 || name.length() <= 7) throw new IOException("Invalid world splash name");
+        return name;
     }
 
     private static boolean owned(Path path) throws IOException {

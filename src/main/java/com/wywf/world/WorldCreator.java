@@ -50,20 +50,12 @@ public final class WorldCreator {
                 : settings;
     }
 
-    public void create(SearchResult result, String originalText, CreateWorldScreen screen) {
-        create(result, null, null, screen);
-    }
-
     public void create(SearchResult result, ParsedQuery query, SearchConfig config, CreateWorldScreen screen) {
-        create(result, query, config, screen, new VerificationSummary(VerificationSummary.Status.PARTIAL,
-                result.centerX, 0, result.centerZ, List.of(), "Created without server verification"));
-    }
-
-    public void create(SearchResult result, ParsedQuery query, SearchConfig config, CreateWorldScreen screen,
-                       VerificationSummary verification) {
+        var verification = new VerificationSummary(VerificationSummary.Status.PARTIAL,
+                result.centerX, 0, result.centerZ, List.of(), "Created without server verification");
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
-            pendingMap = query == null ? null : new SavedWorldMap(UUID.randomUUID().toString(),
+            pendingMap = new SavedWorldMap(UUID.randomUUID().toString(),
                     net.minecraft.SharedConstants.getCurrentVersion().id(), result, query, config.copy(),
                     verification, null, List.of(), List.of());
             creation = new Creation(screen, result.seed);

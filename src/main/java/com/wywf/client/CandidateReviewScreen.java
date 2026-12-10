@@ -217,7 +217,8 @@ public final class CandidateReviewScreen extends Screen {
         }
     }
 
-    private void showCreateError(Exception error) {
+    void showCreateError(Exception error) {
+        creating = false;
         WYWFClient.LOGGER.warn("Could not open selected world", error);
         var client = Minecraft.getInstance();
         if (ClientPlatform.screen(client) != this) return;
@@ -323,33 +324,36 @@ public final class CandidateReviewScreen extends Screen {
             return;
         }
         review.selected().ifPresent(result -> {
-            var saved = com.wywf.verify.PreviewWorld.find(result, query, config);
-            if (saved == null) {
-                var checked = review.verification(result);
-                if (checked != null && checked.status() == VerificationSummary.Status.PASS) {
-                    releaseMaps();
-                    closeVerificationWorlds();
-                    WYWFClient.worldCreator().create(result, query, config, parent, checked);
-                    return;
-                }
-                var warning = checked != null && checked.status() == VerificationSummary.Status.FAIL
-                        ? ResultTexts.label("verify_failed_create") : MapTexts.label("offline_warning");
-                if (!config.serverVerification()) Minecraft.getInstance().setScreenAndShow(
-                        new net.minecraft.client.gui.screens.ConfirmScreen(accepted -> {
-                            if (!accepted) {
-                                Minecraft.getInstance().setScreenAndShow(this);
-                                return;
-                            }
-                            releaseMaps();
-                            WYWFClient.worldCreator().create(result, query, config, parent);
-                        }, MapTexts.label("offline_create"), warning));
+            var checked = review.verification(result);
+            if (PreviewWorld.find(result, query, config) != null
+                    || checked != null && checked.status() == VerificationSummary.Status.PASS) {
+                releaseUnverifiedMap();
+                Minecraft.getInstance().setScreenAndShow(new CandidateVerificationScreen(this, query, review, result));
                 return;
             }
-            try { saved.join(this::showCreateError); releaseMaps(); }
-            catch (Exception error) {
-                showCreateError(error);
-            }
+            var warning = checked != null && checked.status() == VerificationSummary.Status.FAIL
+                    ? ResultTexts.label("verify_failed_create") : MapTexts.label("offline_warning");
+            if (!config.serverVerification()) Minecraft.getInstance().setScreenAndShow(
+                    new net.minecraft.client.gui.screens.ConfirmScreen(accepted -> {
+                        if (!accepted) {
+                            Minecraft.getInstance().setScreenAndShow(this);
+                            return;
+                        }
+                        releaseMaps();
+                        WYWFClient.worldCreator().create(result, query, config, parent);
+                    }, MapTexts.label("offline_create"), warning));
         });
+    }
+
+    void createVerified(PreviewWorld.Session session) {
+        creating = true;
+        updatePreviewActions();
+        try {
+            session.join(this::showCreateError);
+            releaseMaps();
+        } catch (Exception error) {
+            showCreateError(error);
+        }
     }
     @Override
     public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {

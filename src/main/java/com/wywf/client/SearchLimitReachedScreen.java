@@ -66,7 +66,7 @@ public final class SearchLimitReachedScreen extends Screen {
                 .orElse(null);
         if (best == null) return;
         if (WyWFDebug.ENABLED) WYWFClient.LOGGER.debug("User chose best candidate from {} limits: seed {}", candidates.size(), best.seed);
-        WYWFClient.worldCreator().create(best, queryText, parentScreen);
+        WYWFClient.worldCreator().create(best, parsedQuery, config, parentScreen);
     }
 
     private void searchMore() {

@@ -240,7 +240,7 @@ public final class SearchScreen extends Screen {
             }
         }
         if (placeSearch != null) {
-            placeSearch.showSearchResults(review, parsedQuery, config);
+            placeSearch.showSearchResults(review, config);
             closeVerificationWorlds();
         } else {
             var screen = new CandidateReviewScreen(parentScreen, queryText, parsedQuery, config, review, reason);

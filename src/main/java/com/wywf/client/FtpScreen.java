@@ -91,17 +91,19 @@ public final class FtpScreen extends Screen {
 
     private boolean unverifiedSearchResults;
 
-    void showSearchResults(CandidateReview review, ParsedQuery query, SearchConfig options) {
+    void showSearchResults(CandidateReview review, SearchConfig options) {
         List<Finding> found = new ArrayList<>();
         List<VerifiedAnchor> markers = new ArrayList<>();
         for (var result : review.candidates()) {
-            var session = PreviewWorld.find(result, query, options);
+            var verification = review.verification(result);
             int x = dimension.coordinate(result.centerX), z = dimension.coordinate(result.centerZ);
             List<Point> evidence = new ArrayList<>();
-            if (session != null) for (var anchor : session.anchors()) {
-                if (!anchor.dimension().equals(dimension.id)) continue;
-                markers.add(anchor);
-                evidence.add(new Point(anchor.x(), Integer.MIN_VALUE, anchor.z(), anchor.id()));
+            if (verification != null && verification.status() == VerificationSummary.Status.PASS) {
+                for (var anchor : verification.anchors()) {
+                    if (!anchor.dimension().equals(dimension.id)) continue;
+                    markers.add(anchor);
+                    evidence.add(new Point(anchor.x(), Integer.MIN_VALUE, anchor.z(), anchor.id()));
+                }
             }
             found.add(new Finding(new Point(x, Integer.MIN_VALUE, z, ""), evidence, 0));
         }

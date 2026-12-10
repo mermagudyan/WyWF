@@ -143,6 +143,11 @@ public final class SavedWorldMaps {
         } catch (RuntimeException error) { return Optional.empty(); }
     }
 
+    public static Optional<SavedWorldMap> readForSeed(Path directory, QueryParser parser, String gameVersion, long seed)
+            throws IOException {
+        return read(directory, parser, gameVersion).filter(map -> map.result().seed == seed);
+    }
+
     public enum Compatibility {
         VERIFIED, EXISTING, LIMITED
     }
@@ -156,7 +161,7 @@ public final class SavedWorldMaps {
         if (sameVersion && info.hasSeed()) {
             Optional<SavedWorldMap> saved;
             try {
-                saved = read(directory, parser, version).filter(map -> map.result().seed == info.seed());
+                saved = readForSeed(directory, parser, version, info.seed());
             } catch (IOException invalidMetadata) {
                 LOGGER.debug("Could not read WyWF metadata for world preview", invalidMetadata);
                 saved = Optional.empty();

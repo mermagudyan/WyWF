@@ -74,7 +74,7 @@ public final class VerificationScreen extends Screen {
         if (offline) {
             if (PreviewWorld.active() == null) {
                 offline = false;
-                com.wywf.WYWFClient.worldCreator().create(result, query.raw(), creator);
+                com.wywf.WYWFClient.worldCreator().create(result, query, config, creator);
             }
             return;
         }

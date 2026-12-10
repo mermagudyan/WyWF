@@ -114,7 +114,8 @@ final class LiveMapScreen extends Screen {
             });
             saved = CompletableFuture.supplyAsync(() -> {
                 try {
-                    return SavedWorldMaps.read(directory, WYWFClient.parser(), net.minecraft.SharedConstants.getCurrentVersion().id());
+                    return SavedWorldMaps.readForSeed(directory, WYWFClient.parser(),
+                            net.minecraft.SharedConstants.getCurrentVersion().id(), seed);
                 }
                 catch (Exception error) {
                     return Optional.empty();

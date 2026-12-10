@@ -30,7 +30,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.chunk.Strategy;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.storage.RegionFileVersion;
+import net.minecraft.world.level.chunk.storage.SerializableChunkData;
 import net.minecraft.world.level.material.MapColor;
 
 import java.io.ByteArrayInputStream;
@@ -47,8 +49,12 @@ public final class SavedSurfaceReader {
     private static final int SECTOR_BYTES = 4096;
     private static final Codec<PalettedContainer<BlockState>> BLOCKS = PalettedContainer.codecRW(
             BlockState.CODEC, Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY), Blocks.AIR.defaultBlockState());
+    private static final Strategy<String> BIOME_STRATEGY = Strategy.createForBiomes(new IdMapper<>());
+    private static final int BIOME_SHIFT = BIOME_STRATEGY.entryCount() == 64 ? 2 : 0;
     private static final Codec<PalettedContainerRO<String>> BIOMES = PalettedContainer.codecRO(
-            Codec.STRING, Strategy.createForBiomes(new IdMapper<>()), DEFAULT_BIOME);
+            Codec.STRING, BIOME_STRATEGY, DEFAULT_BIOME);
+    private static final Codec<PalettedContainerRO<String>> NOISE_BIOMES = PalettedContainer.codecRO(
+            Codec.STRING, BIOME_STRATEGY, DEFAULT_BIOME);
     private final Path directory;
     private final DimensionSpace dimension;
     private final HolderGetter<Biome> biomeRegistry;
@@ -56,7 +62,11 @@ public final class SavedSurfaceReader {
     public static boolean supportsRegionFiles() { return true; }
     private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Optional<Chunk>> chunks =
             new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
-    private record Section(PalettedContainer<BlockState> blocks, PalettedContainerRO<String> biomes) {}
+    private record Section(PalettedContainer<BlockState> blocks, PalettedContainerRO<String> biomes, int biomeShift) {
+        String biomeAt(int x, int y, int z) {
+            return biomes.get((x & 15) >> biomeShift, (y & 15) >> biomeShift, (z & 15) >> biomeShift);
+        }
+    }
     private record Chunk(int minSection, SimpleBitStorage heights, Section[] sections) {
         int maxY() { return (minSection + (minSection == -4 ? 24 : 16)) * 16 - 1; }
 
@@ -137,25 +147,25 @@ public final class SavedSurfaceReader {
 
     private int waterTint(BiomeManager manager, BlockPos pos) {
         try {
-            return manager.getBiome(pos).unwrapKey()
+            return biomeAt(manager, pos).unwrapKey()
                     .map(key -> com.wywf.map.WaterMap.tint(key.identifier().toString())).orElse(0xFF1B464E);
         } catch (MissingBiome unavailable) {
             var chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);
             var section = chunk == null ? null : chunk.section(pos.getY() >> 4);
             if (section == null) return 0xFF1B464E;
-            return com.wywf.map.WaterMap.tint(section.biomes.get(pos.getX() >> 2 & 3, pos.getY() >> 2 & 3, pos.getZ() >> 2 & 3));
+            return com.wywf.map.WaterMap.tint(section.biomeAt(pos.getX(), pos.getY(), pos.getZ()));
         }
     }
 
     private boolean riverAt(BiomeManager manager, BlockPos pos) {
         try {
-            var biome = manager.getBiome(pos);
+            var biome = biomeAt(manager, pos);
             return biome.is(Biomes.RIVER) || biome.is(Biomes.FROZEN_RIVER);
         } catch (MissingBiome unavailable) {
             var chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);
             var section = chunk == null ? null : chunk.section(pos.getY() >> 4);
             if (section == null) return false;
-            var id = section.biomes.get(pos.getX() >> 2 & 3, pos.getY() >> 2 & 3, pos.getZ() >> 2 & 3);
+            var id = section.biomeAt(pos.getX(), pos.getY(), pos.getZ());
             return id.equals("minecraft:river") || id.equals("minecraft:frozen_river");
         }
     }
@@ -163,13 +173,9 @@ public final class SavedSurfaceReader {
     private int fogAt(long seed, BlockPos focus) {
         var manager = new BiomeManager(this::noiseBiome, BiomeManager.obfuscateSeed(seed));
         try {
-            return MinecraftReliefFog.biome(manager.getBiome(focus).value());
+            return MinecraftReliefFog.biome(biomeAt(manager, focus).value());
         } catch (MissingBiome unavailable) {
-            try {
-                return MinecraftReliefFog.biome(noiseBiome(focus.getX() >> 2, focus.getY() >> 2, focus.getZ() >> 2).value());
-            } catch (MissingBiome missing) {
-                return 0;
-            }
+            return 0;
         }
     }
 
@@ -238,10 +244,17 @@ public final class SavedSurfaceReader {
                 int current = SharedConstants.getCurrentVersion().dataVersion().version();
                 if (dataVersion <= 0 || dataVersion > current
                         || root.getIntOr("xPos", Integer.MIN_VALUE) != x || root.getIntOr("zPos", Integer.MIN_VALUE) != z) return null;
-                if (dataVersion < current && !root.contains("sections")) return null;
-                if (dataVersion < current) root = net.minecraft.util.datafix.DataFixTypes.CHUNK.updateToCurrentVersion(
-                        net.minecraft.util.datafix.DataFixers.getDataFixer(), root, dataVersion);
-                if (!root.getStringOr("Status", "").equals("minecraft:full")) return null;
+                boolean older = dataVersion < current;
+                // DataFixer can mark saved full terrain for retrogen. The map renders the terrain already on disk.
+                var status = SerializableChunkData.getChunkStatusFromTag(root);
+                if (status != ChunkStatus.FULL
+                        && (!older || root.read("Status", ChunkStatus.CODEC).orElse(ChunkStatus.EMPTY) != ChunkStatus.FULL))
+                    return null;
+                if (older) {
+                    if (!root.contains("sections")) return null;
+                    root = net.minecraft.util.datafix.DataFixTypes.CHUNK.updateToCurrentVersion(
+                            net.minecraft.util.datafix.DataFixers.getDataFixer(), root, dataVersion);
+                }
                 return root;
             }
         }
@@ -268,9 +281,13 @@ public final class SavedSurfaceReader {
             int y = section.getByteOr("Y", (byte) -128);
             if (y < minSection || y >= minSection + sectionCount) continue;
             var blocks = BLOCKS.parse(NbtOps.INSTANCE, section.getCompoundOrEmpty("block_states")).result();
-            var biomes = BIOMES.parse(NbtOps.INSTANCE, section.getCompoundOrEmpty("biomes")).result();
+            var biomeData = section.getCompound("biomes");
+            boolean noise = biomeData.isEmpty();
+            var biomeCodec = noise ? NOISE_BIOMES : BIOMES;
+            var biomes = biomeData.or(() -> section.getCompound("noise_biomes"))
+                    .flatMap(data -> biomeCodec.parse(NbtOps.INSTANCE, data).result());
             if (blocks.isEmpty() || biomes.isEmpty()) return null;
-            sections[y - minSection] = new Section(blocks.orElseThrow(), biomes.orElseThrow());
+            sections[y - minSection] = new Section(blocks.orElseThrow(), biomes.orElseThrow(), noise ? 2 : BIOME_SHIFT);
         }
         return new Chunk(minSection, new SimpleBitStorage(9, 256, packed), sections);
     }
@@ -284,7 +301,11 @@ public final class SavedSurfaceReader {
         if (chunk == null) throw new MissingBiome();
         var section = chunk.section(Math.clamp(y >> 2, chunk.minSection, chunk.minSection + 23));
         if (section == null) throw new MissingBiome();
-        var id = Identifier.tryParse(section.biomes.get(x & 3, y & 3, z & 3));
+        return lookupBiome(section.biomeAt(x << 2, y << 2, z << 2));
+    }
+
+    private Holder<Biome> lookupBiome(String key) {
+        var id = Identifier.tryParse(key);
         if (id == null) throw new MissingBiome();
         var registry = biomeRegistry == null ? SavedBiomeLookup.LOOKUP : biomeRegistry;
         return registry.get(ResourceKey.create(Registries.BIOME, id)).orElseThrow(MissingBiome::new);
@@ -294,6 +315,10 @@ public final class SavedSurfaceReader {
     }
 
     private Holder<Biome> biomeAt(BiomeManager manager, BlockPos pos) {
+        var chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);
+        var section = chunk == null ? null : chunk.section(pos.getY() >> 4);
+        if (section != null && section.biomeShift() == 0)
+            return lookupBiome(section.biomeAt(pos.getX(), pos.getY(), pos.getZ()));
         try {
             return manager.getBiome(pos);
         } catch (MissingBiome unavailable) {

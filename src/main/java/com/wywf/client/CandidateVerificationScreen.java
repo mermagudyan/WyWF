@@ -19,6 +19,7 @@ final class CandidateVerificationScreen extends Screen {
     private final ParsedQuery query;
     private final CandidateReview review;
     private final List<SearchResult> candidates;
+    private final SearchResult candidateToCreate;
     private int next;
     private boolean stopping;
     private boolean historyChanged;
@@ -26,12 +27,20 @@ final class CandidateVerificationScreen extends Screen {
     private Button cancel;
 
     CandidateVerificationScreen(CandidateReviewScreen parent, ParsedQuery query, CandidateReview review) {
+        this(parent, query, review, null);
+    }
+
+    CandidateVerificationScreen(CandidateReviewScreen parent, ParsedQuery query, CandidateReview review,
+                                SearchResult candidateToCreate) {
         super(MapTexts.label("verify_title"));
         this.parent = parent;
         this.query = query;
         this.review = review;
-        candidates = review.candidates().stream().filter(result ->
-                needsVerification(result, query, parent.config(), review)).toList();
+        this.candidateToCreate = candidateToCreate;
+        candidates = candidateToCreate == null
+                ? review.candidates().stream().filter(result ->
+                        needsVerification(result, query, parent.config(), review)).toList()
+                : List.of(candidateToCreate);
     }
 
     static boolean needsVerification(SearchResult result, ParsedQuery query, SearchConfig config, CandidateReview review) {
@@ -63,17 +72,11 @@ final class CandidateVerificationScreen extends Screen {
             return;
         }
         SearchResult candidate = candidates.get(next);
-        if (session != null) {
-            VerificationSummary summary = session.summary();
-            if (!summary.terminal()) return;
-            review.recordVerification(candidate, summary);
-            if (summary.status() == VerificationSummary.Status.PASS || summary.status() == VerificationSummary.Status.FAIL)
-                historyChanged = true;
-            if (summary.status() == VerificationSummary.Status.PASS) session.park();
-            else session.cancel();
-            session = null;
-            next++;
-        } else if (PreviewWorld.active() == null) {
+        if (session == null && candidateToCreate != null) {
+            session = PreviewWorld.find(candidate, query, parent.config());
+        }
+        if (session == null) {
+            if (PreviewWorld.active() != null) return;
             try {
                 session = PreviewWorld.begin(parent.creator(), candidate, query, parent.config(), this);
             } catch (Exception error) {
@@ -82,7 +85,23 @@ final class CandidateVerificationScreen extends Screen {
                         VerificationSummary.Status.ERROR, 0, 0, 0, List.of(), error.toString()));
                 next++;
             }
+            return;
         }
+
+        VerificationSummary summary = session.summary();
+        if (!summary.terminal()) return;
+        review.recordVerification(candidate, summary);
+        boolean passed = summary.status() == VerificationSummary.Status.PASS;
+        if (passed || summary.status() == VerificationSummary.Status.FAIL) historyChanged = true;
+        if (passed && candidateToCreate != null) {
+            returnToResults();
+            parent.createVerified(session);
+            return;
+        }
+        if (passed) session.park();
+        else session.cancel();
+        session = null;
+        next++;
     }
 
     @Override public void onClose() {
@@ -101,6 +120,10 @@ final class CandidateVerificationScreen extends Screen {
             historyChanged = false;
         }
         minecraft.setScreenAndShow(parent);
+        if (candidateToCreate != null && !stopping && session == null) {
+            var summary = review.verification(candidateToCreate);
+            parent.showCreateError(new IllegalStateException(summary.note()));
+        }
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float tick) {
