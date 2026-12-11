@@ -42,7 +42,12 @@ public final class ConfigStore {
         try (Reader r = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
             SearchConfig cfg = GSON.fromJson(r, SearchConfig.class);
             if (cfg == null) return SearchConfig.defaults();
+            cfg.mode(cfg.mode());
+            cfg.timeLimitMinutes(cfg.timeLimitMinutes());
+            cfg.candidatesToCollect(cfg.candidatesToCollect());
             cfg.searchCenter(cfg.searchCenter());
+            cfg.nativeMode(cfg.nativeMode());
+            cfg.queryLanguage(cfg.queryLanguage());
             return cfg;
         } catch (IOException | RuntimeException e) {
             WYWFClient.LOGGER.warn("[WyWF] Failed to load config, using defaults", e);

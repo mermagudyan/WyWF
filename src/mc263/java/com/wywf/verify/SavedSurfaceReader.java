@@ -35,18 +35,13 @@ import net.minecraft.world.level.chunk.storage.RegionFileVersion;
 import net.minecraft.world.level.chunk.storage.SerializableChunkData;
 import net.minecraft.world.level.material.MapColor;
 
-import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
 public final class SavedSurfaceReader {
     private static final String DEFAULT_BIOME = "minecraft:plains";
-    private static final int SECTOR_BYTES = 4096;
     private static final Codec<PalettedContainer<BlockState>> BLOCKS = PalettedContainer.codecRW(
             BlockState.CODEC, Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY), Blocks.AIR.defaultBlockState());
     private static final Strategy<String> BIOME_STRATEGY = Strategy.createForBiomes(new IdMapper<>());
@@ -220,25 +215,11 @@ public final class SavedSurfaceReader {
     }
 
     private CompoundTag readChunk(int x, int z) throws IOException {
-        if (directory == null) return null;
-        Path region = directory.resolve("r." + (x >> 5) + "." + (z >> 5) + ".mca");
-        if (!Files.isRegularFile(region, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
-        try (var file = FileChannel.open(region)) {
-            ByteBuffer header = ByteBuffer.allocate(4);
-            if (!readFully(file, header, 4L * ((x & 31) + (z & 31) * 32))) return null;
-            int entry = header.getInt(0), offset = entry >>> 8, sectors = entry & 255;
-            if (offset < 2 || sectors == 0) return null;
-            long start = (long) offset * SECTOR_BYTES;
-            ByteBuffer chunkHeader = ByteBuffer.allocate(5);
-            if (!readFully(file, chunkHeader, start)) return null;
-            int length = chunkHeader.getInt(0) - 1;
-            int format = chunkHeader.get(4) & 255;
-            if (length < 1 || length > sectors * SECTOR_BYTES - 5 || (format & 128) != 0) return null;
-            var compression = RegionFileVersion.fromId(format);
+        try (var chunk = SavedChunkStreams.open(directory, x, z)) {
+            if (chunk == null) return null;
+            var compression = RegionFileVersion.fromId(chunk.format());
             if (compression == null || compression == RegionFileVersion.VERSION_CUSTOM) return null;
-            ByteBuffer payload = ByteBuffer.allocate(length);
-            if (!readFully(file, payload, start + 5)) return null;
-            try (var input = new DataInputStream(compression.wrap(new ByteArrayInputStream(payload.array())))) {
+            try (var input = new DataInputStream(compression.wrap(chunk.payload()))) {
                 var root = NbtIo.read(input, NbtAccounter.create(16L * 1024 * 1024));
                 int dataVersion = root.getIntOr("DataVersion", -1);
                 int current = SharedConstants.getCurrentVersion().dataVersion().version();
@@ -258,15 +239,6 @@ public final class SavedSurfaceReader {
                 return root;
             }
         }
-    }
-
-    private static boolean readFully(FileChannel file, ByteBuffer buffer, long position) throws IOException {
-        while (buffer.hasRemaining()) {
-            int read = file.read(buffer, position);
-            if (read <= 0) return false;
-            position += read;
-        }
-        return true;
     }
 
     private static Chunk decode(CompoundTag root) {

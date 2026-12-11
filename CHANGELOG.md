@@ -3,9 +3,7 @@
 Written in plain language — every change, explained so anyone can understand.
 
 ## 2.0.1
-
-This update contains fixes and changes since WyWF 2.0.0.
-
+**This update contains fixes and changes since WyWF 2.0.0.**
 ### Changed
 - **Seed history uses the same world creation flow as Find.** After restarting
   Minecraft, reopen the results for the same search and pick a seed. WyWF
@@ -24,6 +22,20 @@ This update contains fixes and changes since WyWF 2.0.0.
   it opens a temporary world for the map.
 - **In-game maps use the current world's seed.** WyWF ignores saved map data
   that belongs to a different seed.
+- **Distance limits keep their search conditions.** A request such as
+  `never within 64 village` keeps the instruction to find an area without a village
+  within 64 blocks. A count and distance can be combined in either order, such
+  as `exactly 2 within 128 village` or `exactly 2 village within 128`.
+  `only within 64 village` requires exactly one match in that area.
+- **The in-game map refreshes changed terrain.** Surface tiles update when
+  blocks change in a loaded chunk.
+- **The atlas keeps more exploration history.** It reads large indexes and
+  recovers from interrupted writes so new visits can still be recorded.
+- **Saved maps read large chunks kept in separate files.** The preview can
+  load chunks Minecraft stores in external `.mcc` files.
+- **Search recovers from invalid settings.** WyWF falls back to a valid
+  search mode when the saved value is unknown. A time limit or candidate count
+  below the supported minimum is raised to that minimum when settings load.
 
 ## 2.0.0
 ### New

@@ -32,7 +32,8 @@ public final class SearchConfig {
     private boolean pauseMapInactive = true;
     private int exampleFitSeconds = 5;
 
-    private Mode mode = Mode.MAX;
+    private static final Mode DEFAULT_MODE = Mode.MAX;
+    private Mode mode = DEFAULT_MODE;
     private int manualThreads = 0;
     private int searchRadiusChunks = 40;
     private int biomeCheckRadiusChunks = 16;
@@ -78,7 +79,7 @@ public final class SearchConfig {
         if (manualThreads > 0) return manualThreads;
 
         int cpu = Runtime.getRuntime().availableProcessors();
-        return switch (mode) {
+        return switch (mode()) {
             case ECONOMY -> Math.max(1, cpu / 4);
             case HIGH    -> Math.max(1, (int) Math.round(cpu * 0.75));
             case MAX     -> cpu;
@@ -86,9 +87,9 @@ public final class SearchConfig {
         };
     }
 
-    public Mode mode()                       { return mode; }
+    public Mode mode()                       { return mode == null ? DEFAULT_MODE : mode; }
     public SearchConfig mode(Mode m)         {
-        this.mode = m;
+        this.mode = m == null ? DEFAULT_MODE : m;
         return this;
     }
 

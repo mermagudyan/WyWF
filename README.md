@@ -9,7 +9,7 @@ cards, local server verification, and 2D and 3D maps.
 
 ![In-game compatibility table preview](.github/assets/version-compatibility.gif)
 
-Choose matching WyWF 2.0.0 and DIY Lib 0.1.0 JARs for your Minecraft version.
+Choose matching WyWF 2.0.x and DIY Lib 0.1.0 JARs for your Minecraft version.
 
 | Minecraft | JAR suffix | Java | Minimum Fabric Loader |
 |-----------|------------|------|-----------------------|
@@ -288,7 +288,7 @@ Relative output paths are resolved from the project directory.
 The development JAR is written to:
 
 ```
-build/libs/wywf-2.0.0+26.3.jar
+build/libs/wywf-2.0.1+26.3.jar
 ```
 
 Build DIY Lib with its own Gradle wrapper to get `diylib-0.1.0+26.3.jar`

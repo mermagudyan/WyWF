@@ -92,6 +92,7 @@ public final class QueryCompiler {
         terms.addAll(leaf.terms());
         if (leaf.error() != null) throw new IllegalArgumentException(leaf.error());
         if (leaf.isEmpty()) throw new IllegalArgumentException("Unrecognized condition");
+        if (leaf.hasLogic()) return leaf.logic();
         QueryLogic.Node node = new QueryLogic.Leaf(leaf.terms().getFirst());
         for (int i = 1; i < leaf.terms().size(); i++) node = new QueryLogic.Binary(QueryLogic.Op.AND, node, new QueryLogic.Leaf(leaf.terms().get(i)));
         return node;

@@ -136,13 +136,13 @@ public final class QueryParser {
                 int end = numberEnd(normalized, start);
                 if (end > start) {
                     try {
-                        pendingBetweenMax = distanceNumber(normalized, start, end);
-                        if (pendingBetweenMax == 0) throw new IllegalArgumentException("Radius must be at least 1 block");
+                        pendingBetweenMax = positiveRadius(normalized, start, end);
                     } catch (IllegalArgumentException error) {
                         return new ParsedQuery(input, terms, ignored, null, error.getMessage());
                     }
                     pendingBetweenMin = 0;
-                    if (!pending.counted()) pending = Modifier.BETWEEN;
+                    if (pending == Modifier.ONLY) pendingSomeCount = 1;
+                    pending = modifierWithRadius(pending);
                     i = end;
                     continue;
                 }
@@ -232,7 +232,7 @@ public final class QueryParser {
                             if (seen.add(dedupeKey)) {
                                 if (pending == Modifier.SOME || pending.counted()) {
                                     terms.add(new ParsedQuery.Term(canonical, e.category, pending, pendingSomeCount, pendingBetweenMin, pendingBetweenMax));
-                                } else if (pending == Modifier.BETWEEN) {
+                                } else if (pending == Modifier.BETWEEN || pending == Modifier.NEVER && pendingBetweenMax > 0) {
                                     terms.add(new ParsedQuery.Term(canonical, e.category, pending, 2, pendingBetweenMin, pendingBetweenMax));
                                 } else {
                                     terms.add(new ParsedQuery.Term(canonical, e.category, pending));
@@ -260,12 +260,29 @@ public final class QueryParser {
                 if (canonical != null) {
                     KeywordDictionary.Entry e = dict.get(canonical);
                     if (e != null) {
+                        int suffix = skipSpaces(normalized, i + matched);
+                        if (normalized.startsWith("within ", suffix)) {
+                            int start = skipSpaces(normalized, suffix + "within".length());
+                            int end = numberEnd(normalized, start);
+                            if (end > start && end == len) {
+                                if (pendingBetweenMax > 0 || pending == Modifier.BETWEEN)
+                                    return new ParsedQuery(input, terms, ignored, null, "Use one distance limit per target");
+                                try {
+                                    pendingBetweenMax = positiveRadius(normalized, start, end);
+                                } catch (IllegalArgumentException error) {
+                                    return new ParsedQuery(input, terms, ignored, null, error.getMessage());
+                                }
+                                if (pending == Modifier.ONLY) pendingSomeCount = 1;
+                                pending = modifierWithRadius(pending);
+                                matched = end - i;
+                            }
+                        }
                         String dedupeKey = buildDedupeKey(canonical, e.category, pending, pendingSomeCount, pendingBetweenMin, pendingBetweenMax);
                         if (seen.add(dedupeKey)) {
                             if (pending == Modifier.SOME || pending.counted()) {
                                 terms.add(new ParsedQuery.Term(canonical, e.category, pending,
                                         pendingSomeCount, pendingBetweenMin, pendingBetweenMax));
-                            } else if (pending == Modifier.BETWEEN) {
+                            } else if (pending == Modifier.BETWEEN || pending == Modifier.NEVER && pendingBetweenMax > 0) {
                                 terms.add(new ParsedQuery.Term(canonical, e.category, pending,
                                         2, pendingBetweenMin, pendingBetweenMax));
                             } else {
@@ -326,7 +343,28 @@ public final class QueryParser {
             var selected=tags;
             bound=bound.stream().map(t->t==target?t.withTags(selected):t).toList();
         }
-        return new ParsedQuery(input, pinned ? bound.stream().map(t -> t.withPinned(true)).toList() : bound, ignored);
+        var conditions = pinned ? bound.stream().map(t -> t.withPinned(true)).toList() : bound;
+        if (conditions.stream().noneMatch(QueryParser::hasBoundedAbsence))
+            return new ParsedQuery(input, conditions, ignored);
+        List<ParsedQuery.Term> leaves = new ArrayList<>();
+        QueryLogic.Node expression = null;
+        for (var term : conditions) {
+            boolean negated = hasBoundedAbsence(term);
+            if (negated && term.category != KeywordDictionary.Category.STRUCTURE
+                    && term.category != KeywordDictionary.Category.BIOME)
+                return new ParsedQuery(input, conditions, ignored, null, "A distance limit requires a biome or structure");
+            var leaf = negated ? new ParsedQuery.Term(term.canonical, term.category, Modifier.BETWEEN,
+                    term.someCount, 0, term.betweenMax, term.loot, term.pinned, term.tags) : term;
+            leaves.add(leaf);
+            QueryLogic.Node node = new QueryLogic.Leaf(leaf);
+            if (negated) node = new QueryLogic.Not(node);
+            expression = expression == null ? node : new QueryLogic.Binary(QueryLogic.Op.AND, expression, node);
+        }
+        return new ParsedQuery(input, leaves, ignored, expression, null);
+    }
+
+    private static boolean hasBoundedAbsence(ParsedQuery.Term term) {
+        return term.modifier == Modifier.NEVER && term.betweenMax > 0;
     }
 
     private List<ParsedQuery.Term> bindCompound(List<ParsedQuery.Term> terms) {
@@ -411,6 +449,17 @@ public final class QueryParser {
         int max = secondEnd == secondStart ? min : distanceNumber(text, secondStart, secondEnd);
         TargetDistance.checkRange(min, max);
         return new DistanceRange(min, max, secondEnd == secondStart ? firstEnd : secondEnd);
+    }
+
+    private static Modifier modifierWithRadius(Modifier modifier) {
+        if (modifier == Modifier.ONLY) return Modifier.EXACTLY;
+        return modifier.counted() || modifier == Modifier.NEVER ? modifier : Modifier.BETWEEN;
+    }
+
+    private static int positiveRadius(String text, int start, int end) {
+        int radius = distanceNumber(text, start, end);
+        if (radius == 0) throw new IllegalArgumentException("Radius must be at least 1 block");
+        return radius;
     }
 
     private static int distanceNumber(String text, int start, int end) {

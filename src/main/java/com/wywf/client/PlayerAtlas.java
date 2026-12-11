@@ -13,7 +13,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 
-import java.io.*;
+import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -31,11 +31,11 @@ public final class PlayerAtlas {
     private final Map<Long, BitSet> walked = new HashMap<>();
     private final Set<Long> absent = new java.util.HashSet<>();
     private final Set<Long> provisionalBiomes = new HashSet<>(), refreshBiomes = new HashSet<>();
+    private final Set<Long> dirtySurface = new HashSet<>();
     private final SurfaceCache tiles = new SurfaceCache(2048);
     private SurfaceTiles topImages;
     private MapTiles biomeImages;
-    private record Entry(long position, int flag) {}
-    private final List<Entry> pendingWrites = new ArrayList<>();
+    private final List<AtlasHistory.Entry> pendingWrites = new ArrayList<>();
     private boolean reading;
     private long revision, lastWrite;
 
@@ -70,9 +70,24 @@ public final class PlayerAtlas {
         var atlas = current(client);
         var pos = chunk.getPos();
         if (atlas != null) {
+            atlas.invalidateSurface(pos.x() << 4, pos.z() << 4);
             atlas.recordLoaded(SurfaceCache.key(pos.x() << 4, pos.z() << 4));
             atlas.biomeNeighborArrived(pos.x(), pos.z());
         }
+    }
+
+    public static void blockChanged(ClientLevel level, BlockPos pos) {
+        var client = Minecraft.getInstance();
+        if (client.level != level || client.getConnection() != connection) return;
+        var atlas = DIMENSIONS.get(level.dimension().identifier().toString());
+        if (atlas != null && atlas.level == level) atlas.invalidateSurface(pos.getX(), pos.getZ());
+    }
+
+    private void invalidateSurface(int x, int z) {
+        if (tiles.get(x, z) == null) return;
+        dirtySurface.add(SurfaceCache.key(x, z));
+        if (dirtySurface.size() > 2048)
+            dirtySurface.removeIf(key -> tiles.get((int) (key >> 32) << 4, (int) (long) key << 4) == null);
     }
 
     public static void tick(Minecraft client) {
@@ -113,12 +128,14 @@ public final class PlayerAtlas {
     private boolean capture(int x, int z) {
         long key = SurfaceCache.key(x, z);
         var previous = tiles.get(x, z);
-        if (previous != null && !refreshBiomes.contains(key)) return false;
+        boolean resampleSurface = previous == null || dirtySurface.contains(key);
+        if (!resampleSurface && !refreshBiomes.contains(key)) return false;
         int cx = x >> 4, cz = z >> 4;
         var chunks = level.getChunkSource();
         var chunk = chunks.getChunk(cx, cz, ChunkStatus.FULL, false);
         if (chunk == null) return false;
         refreshBiomes.remove(key);
+        dirtySurface.remove(key);
         var neighbors = new LevelChunk[9];
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++)
             neighbors[(dz + 1) * 3 + dx + 1] = dx == 0 && dz == 0 ? chunk
@@ -129,21 +146,21 @@ public final class PlayerAtlas {
             return neighbor == null ? null : neighbor.getNoiseBiome(qx, qy, qz);
         }, chunk::getNoiseBiome);
         int startX = x & ~15, startZ = z & ~15;
-        int[] colors = previous == null ? new int[256] : previous.colors();
-        int[] heights = previous == null ? new int[256] : previous.heights();
-        String[] blocks = previous == null ? new String[256] : previous.blocks();
+        int[] colors = resampleSurface ? new int[256] : previous.colors();
+        int[] heights = resampleSurface ? new int[256] : previous.heights();
+        String[] blocks = resampleSurface ? new String[256] : previous.blocks();
         String[] biomes = new String[256];
         float[] temperatures = new float[256];
-        float[] climate = previous == null ? new float[256] : previous.climate();
-        if (previous == null) Arrays.fill(climate, Float.NaN);
+        float[] climate = resampleSurface ? new float[256] : previous.climate();
+        if (resampleSurface) Arrays.fill(climate, Float.NaN);
         var biomeColors = new java.util.HashMap<String, Integer>();
         var pos = new BlockPos.MutableBlockPos();
         for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
             int i = dz * 16 + dx;
-            int y = previous == null ? chunk.getHeight(Heightmap.Types.WORLD_SURFACE, dx, dz) : heights[i];
+            int y = resampleSurface ? chunk.getHeight(Heightmap.Types.WORLD_SURFACE, dx, dz) : heights[i];
             y = Math.max(level.getMinY(), y);
             pos.set(startX + dx, y, startZ + dz);
-            if (previous == null) {
+            if (resampleSurface) {
                 var block = chunk.getBlockState(pos);
                 if (block.isAir()) {
                     y = Math.max(level.getMinY(), y - 1);
@@ -163,7 +180,9 @@ public final class PlayerAtlas {
         var updated = new SurfaceSnapshot(seed, startX, startZ, 16, colors, heights, blocks, biomes, temperatures, climate,
                 true, biomeColors);
         if (previous == null) keep(updated);
-        else if (!Arrays.equals(biomes, previous.biomes()) || !biomeColors.equals(previous.biomeColors())) {
+        else if (!Arrays.equals(biomes, previous.biomes()) || !biomeColors.equals(previous.biomeColors())
+                || resampleSurface && (!Arrays.equals(colors, previous.colors()) || !Arrays.equals(heights, previous.heights())
+                || !Arrays.equals(blocks, previous.blocks()))) {
             tiles.putSavedTile(updated);
             revision++;
         }
@@ -173,7 +192,7 @@ public final class PlayerAtlas {
     }
 
     private void recordLoaded(long key) {
-        if (loaded.add(key) && index != null) pendingWrites.add(new Entry(key, AtlasHistory.LOADED));
+        if (loaded.add(key) && index != null) pendingWrites.add(new AtlasHistory.Entry(key, AtlasHistory.LOADED));
         absent.remove(key);
     }
 
@@ -182,7 +201,7 @@ public final class PlayerAtlas {
         loaded.add(chunk);
         absent.remove(chunk);
         if (!AtlasHistory.addColumn(walked, x, z) || index == null) return;
-        pendingWrites.add(new Entry((long)x << 32 | (z & 0xffffffffL), AtlasHistory.PLAYER_COLUMN));
+        pendingWrites.add(new AtlasHistory.Entry((long)x << 32 | (z & 0xffffffffL), AtlasHistory.PLAYER_COLUMN));
     }
 
     private void keep(SurfaceSnapshot tile) {
@@ -220,14 +239,7 @@ public final class PlayerAtlas {
         pendingWrites.clear();
         IO.execute(() -> {
             try {
-                Files.createDirectories(index.getParent());
-                try (var stream = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(index,
-                        StandardOpenOption.CREATE, StandardOpenOption.APPEND)))) {
-                    for (var entry : batch) {
-                        stream.writeByte(dimension.ordinal() | entry.flag());
-                        stream.writeLong(entry.position());
-                    }
-                }
+                AtlasHistory.append(index, dimension, batch);
             } catch (IOException error) {
                 WYWFClient.LOGGER.debug("Could not save WyWF visited chunks", error);
                 Minecraft.getInstance().execute(() -> pendingWrites.addAll(batch));
@@ -242,8 +254,8 @@ public final class PlayerAtlas {
     Map<Long, SurfaceSnapshot> visible(boolean sampleLoaded, int minX, int minZ, int maxX, int maxZ,
                                        double focusX, double focusZ) {
         var client = Minecraft.getInstance();
-        if (sampleLoaded && client.player != null)
-            captureLoaded(client, minX, minZ, maxX, maxZ, focusX, focusZ);
+        if ((sampleLoaded || !dirtySurface.isEmpty()) && client.player != null)
+            captureLoaded(client, sampleLoaded, minX, minZ, maxX, maxZ, focusX, focusZ);
         Map<Long, SurfaceSnapshot> visible = new LinkedHashMap<>();
         tiles.protect(new com.wywf.verify.SurfaceWindow(minX, minZ, maxX - minX + 1, maxZ - minZ + 1));
         for (var tile : tiles.tiles()) {
@@ -285,7 +297,7 @@ public final class PlayerAtlas {
         return visible;
     }
 
-    private void captureLoaded(Minecraft client, int minX, int minZ, int maxX, int maxZ,
+    private void captureLoaded(Minecraft client, boolean sampleLoaded, int minX, int minZ, int maxX, int maxZ,
                                double focusX, double focusZ) {
         int radius = client.options.getEffectiveRenderDistance() * 16;
         int playerX = client.player.getBlockX() & ~15, playerZ = client.player.getBlockZ() & ~15;
@@ -293,7 +305,7 @@ public final class PlayerAtlas {
         for (int z = Math.max(minZ, playerZ - radius); z <= Math.min(maxZ, playerZ + radius); z += 16)
             for (int x = Math.max(minX, playerX - radius); x <= Math.min(maxX, playerX + radius); x += 16) {
                 long key = SurfaceCache.key(x, z);
-                if ((tiles.get(x, z) == null || refreshBiomes.contains(key))
+                if ((dirtySurface.contains(key) || sampleLoaded && (tiles.get(x, z) == null || refreshBiomes.contains(key)))
                         && level.getChunkSource().hasChunk(x >> 4, z >> 4)) candidates.add(key);
             }
         candidates.sort(Comparator.comparingDouble(key ->

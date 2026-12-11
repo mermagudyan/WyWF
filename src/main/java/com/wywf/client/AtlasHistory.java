@@ -9,6 +9,10 @@ import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.BitSet;
@@ -18,9 +22,10 @@ import java.util.Map;
 import java.util.Set;
 
 final class AtlasHistory {
-    private static final long INDEX_LIMIT = 32L * 1024 * 1024;
+    private static final int RECORD_BYTES = Byte.BYTES + Long.BYTES;
     static final int LOADED = 0x80, PLAYER_COLUMN = 0x40;
 
+    record Entry(long position, int flag) {}
     record Chunks(Set<Long> loaded, Set<Long> legacyWalked, Map<Long, BitSet> columns) {}
 
     static Path index(Path directory) {
@@ -32,7 +37,7 @@ final class AtlasHistory {
         var walked = new HashSet<Long>();
         var columns = new HashMap<Long, BitSet>();
         try {
-            if (Files.isRegularFile(index) && Files.size(index) <= INDEX_LIMIT) {
+            if (Files.isRegularFile(index)) {
                 try (var stream = new DataInputStream(new BufferedInputStream(Files.newInputStream(index)))) {
                     while (true) {
                         int kind = stream.readUnsignedByte();
@@ -55,6 +60,37 @@ final class AtlasHistory {
             WYWFClient.LOGGER.debug("Could not restore WyWF map history", error);
         }
         return new Chunks(Set.copyOf(loaded), Set.copyOf(walked), Map.copyOf(columns));
+    }
+
+    static void append(Path index, DimensionSpace dimension, List<Entry> entries) throws IOException {
+        if (entries.isEmpty()) return;
+        Files.createDirectories(index.getParent());
+        try (var file = FileChannel.open(index, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            long length = file.size();
+            long complete = length - length % RECORD_BYTES;
+            // Keep every complete record and remove a partial tail left by an interrupted write.
+            if (complete != length) file.truncate(complete);
+            file.position(complete);
+            var buffer = ByteBuffer.allocate(Math.min(entries.size(), 512) * RECORD_BYTES);
+            try {
+                for (var entry : entries) {
+                    if (!buffer.hasRemaining()) flush(file, buffer);
+                    buffer.put((byte) (dimension.ordinal() | entry.flag()));
+                    buffer.putLong(entry.position());
+                }
+                flush(file, buffer);
+            } catch (IOException error) {
+                try { file.truncate(complete); }
+                catch (IOException rollback) { error.addSuppressed(rollback); }
+                throw error;
+            }
+        }
+    }
+
+    private static void flush(FileChannel file, ByteBuffer buffer) throws IOException {
+        buffer.flip();
+        while (buffer.hasRemaining()) file.write(buffer);
+        buffer.clear();
     }
 
     static boolean addColumn(Map<Long, BitSet> columns, int x, int z) {
